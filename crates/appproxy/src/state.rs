@@ -1,0 +1,231 @@
+//! What the server keeps while it runs.
+
+use crate::auth::{Auth, Open, User};
+use crate::config::{AccessRule, Backend, Config, Store};
+use containerproxy::backend::ContainerBackend;
+use containerproxy::engine::{Engine, EngineConfig, Recovery};
+use containerproxy::events::{EventSinks, Statistics};
+use containerproxy::metrics::RecentEvents;
+use containerproxy::model::ProxySpec;
+use containerproxy::readiness::Readiness;
+use containerproxy::store::{MemoryStore, StateStore};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Everything a request handler needs.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub specs: Arc<Vec<ProxySpec>>,
+    pub rules: Arc<Vec<AccessRule>>,
+    pub engine: Engine,
+    pub auth: Arc<dyn Auth>,
+    pub statistics: Arc<Statistics>,
+    pub recent: Arc<RecentEvents>,
+    /// Whether the server asks nobody who they are.
+    pub open: bool,
+}
+
+impl AppState {
+    /// Build the state a configuration file describes: the backend, the store,
+    /// the engine and the way requests are turned into users.
+    pub fn from_config(config: Arc<Config>) -> Result<Self, String> {
+        let backend = build_backend(&config)?;
+        let store = build_store(&config)?;
+        let auth = build_auth(&config)?;
+        let open = config.proxy.users.is_empty() && config.proxy.oidc.is_none();
+        Ok(Self::new(config, backend, auth, store).with_open(open))
+    }
+
+    /// Build the state from parts that are already made.
+    pub fn new(
+        config: Arc<Config>,
+        backend: Arc<dyn ContainerBackend>,
+        auth: Arc<dyn Auth>,
+        store: Arc<dyn StateStore>,
+    ) -> Self {
+        let statistics = Arc::new(Statistics::default());
+        let recent = Arc::new(RecentEvents::new(500));
+        let readiness = Readiness {
+            budget: config.container_wait_time().max(Duration::from_millis(100)),
+            ..Readiness::default()
+        };
+        let engine = Engine::new(
+            backend,
+            Arc::new(config.dispatcher()),
+            EngineConfig {
+                heartbeat: config.heartbeat(),
+                readiness,
+                ..EngineConfig::default()
+            },
+        )
+        .with_store(store)
+        .with_events(Arc::new(EventSinks::new(vec![
+            statistics.clone(),
+            recent.clone(),
+        ])));
+        Self {
+            specs: Arc::new(config.to_engine()),
+            rules: Arc::new(config.access_rules()),
+            config,
+            engine,
+            auth,
+            statistics,
+            recent,
+            open: false,
+        }
+    }
+
+    fn with_open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn spec(&self, id: &str) -> Option<&ProxySpec> {
+        self.specs.iter().find(|spec| spec.id == id)
+    }
+
+    pub fn rule(&self, id: &str) -> Option<&AccessRule> {
+        self.rules.iter().find(|rule| rule.spec_id == id)
+    }
+
+    /// Whether the user may use the app.
+    pub fn may_use(&self, user: &User, spec_id: &str) -> bool {
+        match self.rule(spec_id) {
+            Some(rule) => self.auth.may_use(user, rule),
+            None => false,
+        }
+    }
+
+    /// The apps the user may use.
+    pub fn visible_specs(&self, user: &User) -> Vec<&ProxySpec> {
+        self.specs
+            .iter()
+            .filter(|spec| self.may_use(user, &spec.id))
+            .collect()
+    }
+
+    /// Take up again what a previous run of the server left behind.
+    pub async fn recover(&self) -> Recovery {
+        self.engine.recover(&self.specs).await
+    }
+}
+
+fn trimmed(value: &Option<String>) -> Option<&str> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn build_auth(config: &Config) -> Result<Arc<dyn Auth>, String> {
+    if !config.proxy.users.is_empty() {
+        return Err("signing in with users is not implemented in this version".to_string());
+    }
+    if config.proxy.oidc.is_some() {
+        return Err("OpenID Connect is not implemented in this version".to_string());
+    }
+    Ok(Arc::new(Open))
+}
+
+fn build_store(config: &Config) -> Result<Arc<dyn StateStore>, String> {
+    match config.proxy.store {
+        Store::Memory => Ok(Arc::new(MemoryStore::new())),
+        Store::Sqlite => {
+            #[cfg(feature = "sqlite")]
+            {
+                let path = trimmed(&config.proxy.store_path)
+                    .ok_or_else(|| "store-path is needed when store is sqlite".to_string())?;
+                let store = containerproxy_sqlite::SqliteStore::open(path)
+                    .map_err(|error| error.to_string())?;
+                Ok(Arc::new(store))
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                Err("this build has no sqlite store".to_string())
+            }
+        }
+    }
+}
+
+fn build_backend(config: &Config) -> Result<Arc<dyn ContainerBackend>, String> {
+    match config.proxy.backend {
+        Backend::Docker => {
+            #[cfg(feature = "docker")]
+            {
+                use containerproxy_docker::{DockerBackend, DockerConfig, DockerHost};
+                let host = match trimmed(&config.proxy.docker.host) {
+                    Some(value) => parse_docker_host(value)?,
+                    None => DockerHost::from_env()
+                        .unwrap_or_else(|| DockerHost::Unix("/var/run/docker.sock".into())),
+                };
+                let mut docker = DockerConfig {
+                    host,
+                    ..DockerConfig::default()
+                };
+                if let Some(published) = trimmed(&config.proxy.docker.published_host) {
+                    docker.published_host = published.to_string();
+                }
+                if let Some(network) = trimmed(&config.proxy.docker.network) {
+                    docker.network = Some(network.to_string());
+                }
+                Ok(Arc::new(DockerBackend::new(docker)))
+            }
+            #[cfg(not(feature = "docker"))]
+            {
+                Err("this build has no docker backend".to_string())
+            }
+        }
+        Backend::Kubernetes => {
+            #[cfg(feature = "kubernetes")]
+            {
+                use containerproxy_kubernetes::{KubernetesBackend, KubernetesConfig};
+                let mut kubernetes = KubernetesConfig::in_cluster().unwrap_or_default();
+                let settings = &config.proxy.kubernetes;
+                if let Some(value) = trimmed(&settings.base_url) {
+                    kubernetes.base_url = value.to_string();
+                }
+                if let Some(value) = trimmed(&settings.namespace) {
+                    kubernetes.namespace = value.to_string();
+                }
+                if let Some(value) = trimmed(&settings.service_domain) {
+                    kubernetes.service_domain = value.to_string();
+                }
+                if let Some(value) = trimmed(&settings.token_file) {
+                    kubernetes.token_file = Some(value.into());
+                }
+                if let Some(value) = trimmed(&settings.ca_file) {
+                    kubernetes.ca_file = Some(value.into());
+                }
+                if let Some(value) = trimmed(&settings.image_pull_policy) {
+                    kubernetes.image_pull_policy = Some(value.to_string());
+                }
+                if let Some(value) = trimmed(&settings.service_account) {
+                    kubernetes.service_account = Some(value.to_string());
+                }
+                let backend =
+                    KubernetesBackend::new(kubernetes).map_err(|error| error.to_string())?;
+                Ok(Arc::new(backend))
+            }
+            #[cfg(not(feature = "kubernetes"))]
+            {
+                Err("this build has no kubernetes backend".to_string())
+            }
+        }
+    }
+}
+
+/// Read a Docker host the way DOCKER_HOST spells it.
+#[cfg(feature = "docker")]
+fn parse_docker_host(value: &str) -> Result<containerproxy_docker::DockerHost, String> {
+    use containerproxy_docker::DockerHost;
+    if let Some(path) = value.strip_prefix("unix://") {
+        return Ok(DockerHost::Unix(path.into()));
+    }
+    if let Some(address) = value.strip_prefix("tcp://") {
+        return Ok(DockerHost::Tcp(format!("http://{address}")));
+    }
+    Err(format!(
+        "{value} is not a docker host: use unix:///path or tcp://host:port"
+    ))
+}

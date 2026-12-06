@@ -1,0 +1,297 @@
+//! The HTTP server: the pages, the routes into the applications, and the
+//! endpoints an application and a browser use to keep an instance alive.
+
+use crate::auth::User;
+use crate::pages;
+use crate::state::AppState;
+use bytes::Bytes;
+use containerproxy::model::{Proxy, ProxyStatus};
+use containerproxy::proxy::{ProxyBody, forward};
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+/// A running server.
+pub struct Server {
+    pub addr: SocketAddr,
+    shutdown: Option<oneshot::Sender<()>>,
+}
+
+impl Server {
+    /// Stop accepting connections.
+    pub fn stop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Wait for the interrupt that asks the server to stop.
+pub async fn wait_for_shutdown() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Serve on the given address, which may name a port on every interface or on
+/// one address.
+pub async fn serve(state: AppState, addr: &str) -> std::io::Result<Server> {
+    let listener = TcpListener::bind(addr).await?;
+    let addr = listener.local_addr()?;
+    let (shutdown, mut shutdown_receiver) = oneshot::channel();
+    state.engine.spawn_maintenance();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_receiver => break,
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else { break };
+                    let state = state.clone();
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let service = service_fn(move |request| handle(state.clone(), request));
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(io, service)
+                            .with_upgrades()
+                            .await;
+                    });
+                }
+            }
+        }
+    });
+    Ok(Server {
+        addr,
+        shutdown: Some(shutdown),
+    })
+}
+
+fn full(body: impl Into<Bytes>) -> ProxyBody {
+    Full::new(body.into())
+        .map_err(|never| match never {})
+        .boxed()
+}
+
+fn respond(status: StatusCode, content_type: &str, body: String) -> Response<ProxyBody> {
+    Response::builder()
+        .status(status)
+        .header(http::header::CONTENT_TYPE, content_type)
+        .body(full(body))
+        .expect("response")
+}
+
+fn text(status: StatusCode, body: &str) -> Response<ProxyBody> {
+    respond(status, "text/plain; charset=utf-8", body.to_string())
+}
+
+fn html(status: StatusCode, body: String) -> Response<ProxyBody> {
+    respond(status, "text/html; charset=utf-8", body)
+}
+
+fn json(status: StatusCode, body: String) -> Response<ProxyBody> {
+    respond(status, "application/json", body)
+}
+
+fn redirect(location: &str) -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(http::header::LOCATION, location)
+        .body(full(""))
+        .expect("response")
+}
+
+/// The instance, when it exists and belongs to the user (or the user
+/// administers the server).
+fn owned(state: &AppState, user: &User, proxy_id: &str) -> Option<Proxy> {
+    let proxy = state.engine.get(proxy_id)?;
+    (proxy.user_id == user.id || user.admin).then_some(proxy)
+}
+
+async fn handle(
+    state: AppState,
+    request: Request<Incoming>,
+) -> Result<Response<ProxyBody>, Infallible> {
+    let path = request.uri().path().to_string();
+    let query = request
+        .uri()
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+
+    if path == "/health" {
+        return Ok(text(StatusCode::OK, "ok\n"));
+    }
+
+    let Some(user) = state.auth.identify(&request) else {
+        return Ok(text(StatusCode::UNAUTHORIZED, "sign in first\n"));
+    };
+
+    let segments: Vec<String> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect();
+    let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
+
+    let response = match parts.as_slice() {
+        [] => index(&state, &user),
+        ["app", spec_id] => start_app(&state, &user, spec_id),
+        ["app_i", proxy_id] => wrapper(&state, &user, proxy_id),
+        ["app_proxy", proxy_id, rest @ ..] => {
+            proxy_into(&state, &user, proxy_id, rest, &query, request).await
+        }
+        ["heartbeat", proxy_id] => heartbeat(&state, &user, proxy_id),
+        ["status", proxy_id] => status(&state, &user, proxy_id).await,
+        _ => html(
+            StatusCode::NOT_FOUND,
+            pages::error("Not found", "There is no such page."),
+        ),
+    };
+    Ok(response)
+}
+
+fn index(state: &AppState, user: &User) -> Response<ProxyBody> {
+    let specs = state.visible_specs(user);
+    let running: Vec<Proxy> = state
+        .engine
+        .list()
+        .into_iter()
+        .filter(|proxy| proxy.user_id == user.id && proxy.status.is_alive())
+        .collect();
+    html(
+        StatusCode::OK,
+        pages::index(state.config.title(), user, &specs, &running),
+    )
+}
+
+fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody> {
+    let Some(spec) = state.spec(spec_id) else {
+        return html(
+            StatusCode::NOT_FOUND,
+            pages::error(
+                "No such application",
+                "This server does not have that application.",
+            ),
+        );
+    };
+    if !state.may_use(user, spec_id) {
+        return html(
+            StatusCode::FORBIDDEN,
+            pages::error("Not allowed", "You may not use this application."),
+        );
+    }
+    let existing = state.engine.list().into_iter().find(|proxy| {
+        proxy.spec_id == spec.id && proxy.user_id == user.id && proxy.status.is_alive()
+    });
+    let id = match existing {
+        Some(proxy) => proxy.id,
+        None => match state.engine.request_start(spec, &user.id, "default") {
+            Ok(id) => id,
+            Err(error) => {
+                return html(
+                    StatusCode::CONFLICT,
+                    pages::error("Cannot start", &error.to_string()),
+                );
+            }
+        },
+    };
+    redirect(&format!("/app_i/{id}"))
+}
+
+fn wrapper(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody> {
+    let Some(proxy) = owned(state, user, proxy_id) else {
+        return html(
+            StatusCode::NOT_FOUND,
+            pages::error(
+                "No such instance",
+                "This instance is not yours, or it is gone.",
+            ),
+        );
+    };
+    let name = state
+        .spec(&proxy.spec_id)
+        .and_then(|spec| spec.display_name.clone())
+        .unwrap_or_else(|| proxy.spec_id.clone());
+    html(StatusCode::OK, pages::wrapper(proxy_id, &name))
+}
+
+async fn proxy_into(
+    state: &AppState,
+    user: &User,
+    proxy_id: &str,
+    rest: &[&str],
+    query: &str,
+    request: Request<Incoming>,
+) -> Response<ProxyBody> {
+    if owned(state, user, proxy_id).is_none() {
+        return text(StatusCode::NOT_FOUND, "no such instance\n");
+    }
+    let Some(target) = state.engine.target(proxy_id) else {
+        return text(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the instance is not up yet\n",
+        );
+    };
+    let path = if rest.is_empty() {
+        format!("/{query}")
+    } else {
+        format!("/{}{query}", rest.join("/"))
+    };
+    match forward(
+        &state.engine.proxy_context(),
+        proxy_id,
+        &target,
+        &path,
+        request,
+    )
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => text(StatusCode::BAD_GATEWAY, &format!("{error}\n")),
+    }
+}
+
+fn heartbeat(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody> {
+    if owned(state, user, proxy_id).is_none() {
+        return text(StatusCode::NOT_FOUND, "no such instance\n");
+    }
+    state.engine.heartbeat(proxy_id);
+    text(StatusCode::OK, "ok\n")
+}
+
+/// Wait until the instance is no longer starting, then say what it is. This
+/// is what the wrapper page polls.
+async fn status(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody> {
+    if owned(state, user, proxy_id).is_none() {
+        return json(StatusCode::NOT_FOUND, "{\"status\":\"gone\"}".to_string());
+    }
+    let deadline = Instant::now() + state.config.container_wait_time() + Duration::from_secs(5);
+    loop {
+        match state.engine.get(proxy_id) {
+            Some(proxy) if proxy.status != ProxyStatus::New => break,
+            Some(_) => {}
+            None => return json(StatusCode::NOT_FOUND, "{\"status\":\"gone\"}".to_string()),
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    match state.engine.get(proxy_id) {
+        Some(proxy) => {
+            let status = serde_json::to_string(&proxy.status).unwrap_or_default();
+            json(StatusCode::OK, format!("{{\"status\":{status}}}"))
+        }
+        None => json(StatusCode::NOT_FOUND, "{\"status\":\"gone\"}".to_string()),
+    }
+}

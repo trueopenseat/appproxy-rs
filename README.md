@@ -8,8 +8,14 @@ starts the containers and proxies traffic into them.
 ## Status
 
 `appproxyd check` reads a ShinyProxy-style `application.yml` (`proxy.specs`)
-and reports what a server would apply: the heartbeat rule, the limits, and one
-line per app. `serve` is not implemented.
+and reports what a server would apply: the heartbeat rule, the limits, the
+backend, the store, the address, and one line per app.
+
+`appproxyd serve` starts the server: it takes up again what a previous run left
+behind, lists the applications a user may use, starts one instance per user on
+request, and proxies HTTP and WebSocket traffic into it. With neither `users` nor
+`oidc` configured every request is the user `anonymous`, and the server says so
+when it starts; signing in is the next stage.
 
 The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
@@ -24,6 +30,10 @@ of them pass.
 crates/appproxy
   src/main.rs      the command line
   src/config.rs    the configuration file, and what it makes of it
+  src/state.rs     the backend, the store, the engine and the way users are known
+  src/server.rs    the routes: the pages, the proxy, the heartbeat, the status
+  src/pages.rs     the HTML
+  src/auth.rs      who is making a request, and what they may use
   spec/            SPEC.md, RULES.md and the cases
 ```
 

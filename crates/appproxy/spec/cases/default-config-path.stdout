@@ -2,4 +2,7 @@ config: application.yml
 settings: heartbeat-rate=10000ms heartbeat-timeout=60000ms cleanup-interval=20000ms idle-cleanup=on container-wait-time=20000ms default-max-instances=1 default-proxy-max-lifetime=unlimited
 specs: 1
 spec demo: image=openanalytics/shiny-proxy-demo max-instances=1 heartbeat-timeout=60000ms max-lifetime=unlimited display-name=-
+backend: docker
+store: memory
+listen: 0.0.0.0:8080
 ok

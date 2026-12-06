@@ -8,14 +8,37 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[lib]
+name = "appproxy"
+path = "src/lib.rs"
+
 [[bin]]
 name = "appproxyd"
 path = "src/main.rs"
 
 [dependencies]
-# The engine. A path dependency while both repositories are developed side by
-# side; a version once it is published.
+# The engine and its backends. A git dependency while both repositories are
+# developed side by side; a version once they are published.
 containerproxy = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main" }
+containerproxy-docker = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main", optional = true }
+containerproxy-kubernetes = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main", optional = true }
+containerproxy-sqlite = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main", optional = true }
+bytes.workspace = true
 clap.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 serde_yaml.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+containerproxy-test = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main" }
+
+[features]
+default = ["docker"]
+docker = ["dep:containerproxy-docker"]
+kubernetes = ["dep:containerproxy-kubernetes"]
+sqlite = ["dep:containerproxy-sqlite"]

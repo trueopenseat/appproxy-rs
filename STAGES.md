@@ -16,4 +16,5 @@ The server grows in stages, on top of the engine's.
 | Stage | State |
 | --- | --- |
 | A1 | Done: twelve cases pass, none approved |
-| A2 to A6 | In progress |
+| A2 | Done: the routes, the wrapper page, the status long poll; 10 tests against the in-process backend |
+| A3 to A6 | In progress |

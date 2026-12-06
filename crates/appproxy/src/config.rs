@@ -1,14 +1,15 @@
-//! The configuration file `appproxyd` reads, and what it makes of it.
+//! The configuration file appproxyd reads, and what it makes of it.
 //!
-//! The keys are the ones of a ShinyProxy `application.yml`: `proxy.specs`
-//! and the settings around it, in kebab-case. Keys this version does not know
-//! are ignored, so a configuration written for a fuller server still loads.
+//! The keys are the ones of a ShinyProxy application.yml: proxy.specs and the
+//! settings around it, in kebab-case, plus a server section of our own. Keys
+//! this version does not know are ignored, so a configuration written for a
+//! fuller server still loads.
 
 use containerproxy::dispatcher::OnePerUser;
 use containerproxy::heartbeat::HeartbeatConfig;
 use containerproxy::model::ProxySpec;
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ pub enum ConfigError {
     NoImage(String),
     /// One value of an app definition is out of range.
     BadSpec { id: String, what: &'static str },
-    /// One setting of the `proxy` section is out of range.
+    /// One setting of the proxy section is out of range.
     BadSetting(&'static str),
 }
 
@@ -70,14 +71,79 @@ fn default_max_lifetime() -> i64 {
     -1
 }
 
-/// The whole file. Only the `proxy` section is read.
+fn default_port() -> u16 {
+    8080
+}
+
+fn default_bind_address() -> String {
+    "0.0.0.0".to_string()
+}
+
+/// The whole file.
 #[derive(Debug, Default, Deserialize)]
 pub struct Config {
+    #[serde(default)]
+    pub server: ServerSection,
     #[serde(default)]
     pub proxy: ProxySection,
 }
 
-/// The `proxy` section: the app definitions and the settings around them.
+/// Where the server listens.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct ServerSection {
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default = "default_bind_address")]
+    pub bind_address: String,
+}
+
+impl Default for ServerSection {
+    fn default() -> Self {
+        Self {
+            port: default_port(),
+            bind_address: default_bind_address(),
+        }
+    }
+}
+
+/// Which container runtime starts the applications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backend {
+    #[default]
+    Docker,
+    Kubernetes,
+}
+
+impl Backend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Docker => "docker",
+            Self::Kubernetes => "kubernetes",
+        }
+    }
+}
+
+/// Where the server keeps what it knows between restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Store {
+    #[default]
+    Memory,
+    Sqlite,
+}
+
+impl Store {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Sqlite => "sqlite",
+        }
+    }
+}
+
+/// The proxy section: the app definitions and the settings around them.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct ProxySection {
@@ -97,9 +163,33 @@ pub struct ProxySection {
     #[serde(default = "default_max_instances")]
     pub default_max_instances: i64,
     /// How long an instance may live, in minutes, when the app does not say.
-    /// `-1` is unlimited.
+    /// -1 is unlimited.
     #[serde(default = "default_max_lifetime")]
     pub default_proxy_max_lifetime: i64,
+    /// The title of the page that lists the applications.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The container runtime.
+    #[serde(default)]
+    pub backend: Backend,
+    /// The Docker settings.
+    #[serde(default)]
+    pub docker: DockerSection,
+    /// The Kubernetes settings.
+    #[serde(default)]
+    pub kubernetes: KubernetesSection,
+    /// Where the server keeps its state.
+    #[serde(default)]
+    pub store: Store,
+    /// The file of the SQLite store.
+    #[serde(default)]
+    pub store_path: Option<String>,
+    /// The users who may sign in, when the server does not use OpenID Connect.
+    #[serde(default)]
+    pub users: Vec<UserSpec>,
+    /// The OpenID Connect provider, when the server uses one.
+    #[serde(default)]
+    pub oidc: Option<OidcSection>,
 }
 
 impl Default for ProxySection {
@@ -111,8 +201,95 @@ impl Default for ProxySection {
             container_wait_time: default_container_wait_time(),
             default_max_instances: default_max_instances(),
             default_proxy_max_lifetime: default_max_lifetime(),
+            title: None,
+            backend: Backend::default(),
+            docker: DockerSection::default(),
+            kubernetes: KubernetesSection::default(),
+            store: Store::default(),
+            store_path: None,
+            users: Vec::new(),
+            oidc: None,
         }
     }
+}
+
+/// The Docker settings.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct DockerSection {
+    /// For example unix:///var/run/docker.sock or tcp://127.0.0.1:2375. The
+    /// environment variable DOCKER_HOST is read when this is not set.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// The host the proxy connects to for published ports.
+    #[serde(default)]
+    pub published_host: Option<String>,
+    /// The network for containers that do not name one.
+    #[serde(default)]
+    pub network: Option<String>,
+}
+
+/// The Kubernetes settings. What is not set is read from the pod the server
+/// runs in.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct KubernetesSection {
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub service_domain: Option<String>,
+    #[serde(default)]
+    pub token_file: Option<String>,
+    #[serde(default)]
+    pub ca_file: Option<String>,
+    #[serde(default)]
+    pub image_pull_policy: Option<String>,
+    #[serde(default)]
+    pub service_account: Option<String>,
+}
+
+/// One user of the configuration.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct UserSpec {
+    pub name: String,
+    /// The password, as plain text. Only for a server that is not on the
+    /// public internet.
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+/// The OpenID Connect provider.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct OidcSection {
+    /// The issuer, for example https://login.example.com.
+    pub issuer: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    /// Where the provider sends the browser back to.
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
+    /// The claim that carries the user name.
+    #[serde(default)]
+    pub username_claim: Option<String>,
+    /// The claim that carries the groups.
+    #[serde(default)]
+    pub groups_claim: Option<String>,
+    /// The claim that says whether the user administers the server.
+    #[serde(default)]
+    pub admin_claim: Option<String>,
+    /// The value of the admin claim that makes a user an administrator.
+    #[serde(default)]
+    pub admin_value: Option<String>,
 }
 
 /// One app definition.
@@ -129,9 +306,63 @@ pub struct Spec {
     pub max_instances: Option<i64>,
     #[serde(default)]
     pub heartbeat_timeout: Option<i64>,
-    /// In minutes. `-1` is unlimited.
+    /// In minutes. -1 is unlimited.
     #[serde(default)]
     pub max_lifetime: Option<i64>,
+    /// The port the application listens on inside the container.
+    #[serde(default)]
+    pub container_port: Option<i64>,
+    /// Environment variables for the container.
+    #[serde(default)]
+    pub container_env: BTreeMap<String, String>,
+    /// Labels for the container.
+    #[serde(default)]
+    pub container_labels: BTreeMap<String, String>,
+    /// Volumes, as source:target[:mode].
+    #[serde(default)]
+    pub volumes: Vec<String>,
+    /// The network to attach the container to.
+    #[serde(default)]
+    pub network: Option<String>,
+    /// The command to run instead of the image's own.
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    /// How many users one container of this app serves.
+    #[serde(default)]
+    pub slots: Option<i64>,
+    /// How many containers of this app to keep started ahead of time.
+    #[serde(default)]
+    pub pre_initialise: Option<i64>,
+    /// The users who may use this app. Empty means everybody.
+    #[serde(default)]
+    pub access: Vec<String>,
+    /// The groups whose members may use this app. Empty means everybody.
+    #[serde(default)]
+    pub access_groups: Vec<String>,
+}
+
+/// Who may use one app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessRule {
+    pub spec_id: String,
+    pub users: Vec<String>,
+    pub groups: Vec<String>,
+}
+
+impl AccessRule {
+    /// Whether the rule names anybody at all.
+    pub fn is_open(&self) -> bool {
+        self.users.is_empty() && self.groups.is_empty()
+    }
+
+    pub fn allows(&self, user: &str, groups: &[String]) -> bool {
+        self.is_open()
+            || self.users.iter().any(|allowed| allowed == user)
+            || self
+                .groups
+                .iter()
+                .any(|allowed| groups.iter().any(|group| group == allowed))
+    }
 }
 
 fn trimmed(value: &Option<String>) -> Option<&str> {
@@ -194,6 +425,14 @@ impl Config {
                 "default-proxy-max-lifetime must be -1 or more",
             ));
         }
+        if proxy.store == Store::Sqlite && trimmed(&proxy.store_path).is_none() {
+            return Err(ConfigError::BadSetting(
+                "store-path is needed when store is sqlite",
+            ));
+        }
+        if proxy.oidc.is_some() && !proxy.users.is_empty() {
+            return Err(ConfigError::BadSetting("users and oidc cannot both be set"));
+        }
 
         let mut seen = HashSet::new();
         for (index, spec) in proxy.specs.iter().enumerate() {
@@ -236,6 +475,36 @@ impl Config {
                     what: "max-lifetime must be -1 or more",
                 });
             }
+            if let Some(port) = spec.container_port
+                && !(1..=65_535).contains(&port)
+            {
+                return Err(ConfigError::BadSpec {
+                    id: id.to_string(),
+                    what: "container-port must be between 1 and 65535",
+                });
+            }
+            if let Some(slots) = spec.slots
+                && slots < 1
+            {
+                return Err(ConfigError::BadSpec {
+                    id: id.to_string(),
+                    what: "slots must be at least 1",
+                });
+            }
+            if let Some(pre_initialise) = spec.pre_initialise {
+                if pre_initialise < 0 {
+                    return Err(ConfigError::BadSpec {
+                        id: id.to_string(),
+                        what: "pre-initialise must not be negative",
+                    });
+                }
+                if pre_initialise > 0 && spec.slots.unwrap_or(1) < 2 {
+                    return Err(ConfigError::BadSpec {
+                        id: id.to_string(),
+                        what: "pre-initialise needs slots of at least 2",
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -248,6 +517,11 @@ impl Config {
         )
     }
 
+    /// How long a starting container is given to answer.
+    pub fn container_wait_time(&self) -> Duration {
+        milliseconds(self.proxy.container_wait_time)
+    }
+
     /// The dispatch rule of the engine: one instance per user, per app.
     pub fn dispatcher(&self) -> OnePerUser {
         OnePerUser {
@@ -256,9 +530,19 @@ impl Config {
         }
     }
 
+    /// The title of the page that lists the applications.
+    pub fn title(&self) -> &str {
+        trimmed(&self.proxy.title).unwrap_or("Applications")
+    }
+
+    /// The address the server listens on.
+    pub fn listen(&self) -> String {
+        format!("{}:{}", self.server.bind_address, self.server.port)
+    }
+
     /// The app definitions in the engine's words.
     ///
-    /// `max-lifetime` is resolved here, because the engine reads "no limit"
+    /// max-lifetime is resolved here, because the engine reads "no limit"
     /// where the file may leave the setting to the server.
     pub fn to_engine(&self) -> Vec<ProxySpec> {
         self.proxy
@@ -278,13 +562,39 @@ impl Config {
                     heartbeat_timeout: spec.heartbeat_timeout.map(milliseconds),
                     max_lifetime: (lifetime >= 0)
                         .then(|| Duration::from_secs(u64::try_from(lifetime).unwrap_or(0) * 60)),
+                    container_port: spec
+                        .container_port
+                        .and_then(|port| u16::try_from(port).ok()),
+                    host_port: None,
+                    env: spec.container_env.clone(),
+                    labels: spec.container_labels.clone(),
+                    volumes: spec.volumes.clone(),
+                    network: trimmed(&spec.network).map(str::to_string),
+                    command: spec.command.clone(),
+                    slots: spec.slots.and_then(|slots| u32::try_from(slots).ok()),
+                    pre_initialise: spec
+                        .pre_initialise
+                        .and_then(|count| u32::try_from(count).ok()),
                 }
             })
             .collect()
     }
 
-    /// What `appproxyd check` prints: one line per setting group and per app,
-    /// with the values the server would apply, then `ok`.
+    /// Who may use which app.
+    pub fn access_rules(&self) -> Vec<AccessRule> {
+        self.proxy
+            .specs
+            .iter()
+            .map(|spec| AccessRule {
+                spec_id: trimmed(&spec.id).unwrap_or_default().to_string(),
+                users: spec.access.clone(),
+                groups: spec.access_groups.clone(),
+            })
+            .collect()
+    }
+
+    /// What appproxyd check prints: one line per setting group and per app,
+    /// with the values the server would apply, then ok.
     pub fn report(&self, path: &str) -> String {
         let proxy = &self.proxy;
         let heartbeat = self.heartbeat();
@@ -308,7 +618,7 @@ impl Config {
             ),
             format!("specs: {}", specs.len()),
         ];
-        for spec in &specs {
+        for (spec, definition) in specs.iter().zip(self.proxy.specs.iter()) {
             let max_instances = spec
                 .max_instances
                 .unwrap_or(dispatcher.default_max_instances);
@@ -317,14 +627,50 @@ impl Config {
                 Some(duration) => format!("{}min", duration.as_secs() / 60),
                 None => "unlimited".to_string(),
             };
-            lines.push(format!(
+            let mut line = format!(
                 "spec {}: image={} max-instances={max_instances} heartbeat-timeout={}ms max-lifetime={lifetime} display-name={}",
                 spec.id,
                 spec.container_image,
                 timeout.as_millis(),
                 spec.display_name.as_deref().unwrap_or("-"),
-            ));
+            );
+            // What the definition sets beyond the basics is appended, so that a
+            // definition that sets nothing extra prints as it always has.
+            if let Some(port) = spec.container_port {
+                line.push_str(&format!(" container-port={port}"));
+            }
+            if let Some(slots) = spec.slots {
+                line.push_str(&format!(" slots={slots}"));
+            }
+            if let Some(pre_initialise) = spec.pre_initialise {
+                line.push_str(&format!(" pre-initialise={pre_initialise}"));
+            }
+            if !spec.env.is_empty() {
+                line.push_str(&format!(" env={}", spec.env.len()));
+            }
+            if !spec.volumes.is_empty() {
+                line.push_str(&format!(" volumes={}", spec.volumes.len()));
+            }
+            if let Some(network) = &spec.network {
+                line.push_str(&format!(" network={network}"));
+            }
+            if let Some(command) = &spec.command {
+                line.push_str(&format!(" command={}", command.join(" ")));
+            }
+            if !definition.access.is_empty() {
+                line.push_str(&format!(" access={}", definition.access.join(",")));
+            }
+            if !definition.access_groups.is_empty() {
+                line.push_str(&format!(
+                    " access-groups={}",
+                    definition.access_groups.join(",")
+                ));
+            }
+            lines.push(line);
         }
+        lines.push(format!("backend: {}", proxy.backend.name()));
+        lines.push(format!("store: {}", proxy.store.name()));
+        lines.push(format!("listen: {}", self.listen()));
         lines.push("ok".to_string());
         let mut report = lines.join("\n");
         report.push('\n');
@@ -391,6 +737,10 @@ proxy:
         )
         .expect("valid");
         assert_eq!(config.proxy.specs.len(), 1);
+        assert_eq!(
+            config.to_engine()[0].env.get("FOO").map(String::as_str),
+            Some("bar")
+        );
     }
 
     #[test]
@@ -458,5 +808,97 @@ proxy:
                 .report("application.yml")
                 .contains("display-name=İstanbul demo")
         );
+    }
+
+    #[test]
+    fn container_settings_reach_the_engine() {
+        let config = Config::from_yaml(
+            "
+proxy:
+  specs:
+    - id: demo
+      container-image: image
+      container-port: 3838
+      container-env:
+        FOO: bar
+      volumes:
+        - /data:/srv/data:ro
+      network: apps
+      command: [R, -e, 'shiny::runApp()']
+      slots: 4
+      pre-initialise: 2
+",
+        )
+        .expect("valid");
+        let spec = &config.to_engine()[0];
+        assert_eq!(spec.container_port, Some(3838));
+        assert_eq!(spec.volumes, vec!["/data:/srv/data:ro".to_string()]);
+        assert_eq!(spec.network.as_deref(), Some("apps"));
+        assert_eq!(spec.slots, Some(4));
+        assert_eq!(spec.pre_initialise, Some(2));
+        let report = config.report("application.yml");
+        assert!(report.contains("container-port=3838"), "{report}");
+        assert!(report.contains("slots=4 pre-initialise=2"), "{report}");
+    }
+
+    #[test]
+    fn a_container_port_out_of_range_is_refused() {
+        let error = Config::from_yaml(
+            "proxy:\n  specs:\n    - id: demo\n      container-image: image\n      container-port: 70000\n",
+        )
+        .expect_err("refused");
+        assert_eq!(
+            error,
+            ConfigError::BadSpec {
+                id: "demo".to_string(),
+                what: "container-port must be between 1 and 65535",
+            }
+        );
+    }
+
+    #[test]
+    fn pre_initialise_without_slots_is_refused() {
+        let error = Config::from_yaml(
+            "proxy:\n  specs:\n    - id: demo\n      container-image: image\n      pre-initialise: 1\n",
+        )
+        .expect_err("refused");
+        assert_eq!(
+            error,
+            ConfigError::BadSpec {
+                id: "demo".to_string(),
+                what: "pre-initialise needs slots of at least 2",
+            }
+        );
+    }
+
+    #[test]
+    fn sqlite_without_a_path_is_refused() {
+        let error = Config::from_yaml("proxy:\n  store: sqlite\n").expect_err("refused");
+        assert_eq!(
+            error,
+            ConfigError::BadSetting("store-path is needed when store is sqlite")
+        );
+    }
+
+    #[test]
+    fn an_access_rule_names_who_may_use_an_app() {
+        let config = Config::from_yaml(
+            "
+proxy:
+  specs:
+    - id: demo
+      container-image: image
+      access: [alice]
+      access-groups: [analysts]
+    - id: open
+      container-image: image
+",
+        )
+        .expect("valid");
+        let rules = config.access_rules();
+        assert!(rules[0].allows("alice", &[]));
+        assert!(rules[0].allows("bob", &["analysts".to_string()]));
+        assert!(!rules[0].allows("bob", &["others".to_string()]));
+        assert!(rules[1].allows("bob", &[]));
     }
 }
