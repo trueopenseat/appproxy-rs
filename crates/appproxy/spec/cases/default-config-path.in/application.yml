@@ -1,0 +1,4 @@
+proxy:
+  specs:
+    - id: demo
+      container-image: openanalytics/shiny-proxy-demo

@@ -1,13 +1,44 @@
 # appproxy-rs
 
-Serves containerised data applications to signed-in users, one instance per
-user, from a static list of app definitions. It builds on
+Serves containerised data applications to signed-in users, one instance per user,
+from a static list of app definitions. It builds on
 [containerproxy-rs](https://github.com/trueopenseat/containerproxy-rs), which
 starts the containers and proxies traffic into them.
 
 ## Status
 
-The repository exists; the crate is not here yet.
+`appproxyd check` reads a ShinyProxy-style `application.yml` (`proxy.specs`)
+and reports what a server would apply: the heartbeat rule, the limits, and one
+line per app. `serve` is not implemented.
+
+The app is developed spec first with
+[rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
+says what it does and what it does not, `spec/cases/` holds one case per
+behaviour, and `rust-anything spec check` builds the app and runs every case.
+The cases are not approved yet, so `spec check` answers "not done" although all
+of them pass.
+
+## Layout
+
+```text
+crates/appproxy
+  src/main.rs      the command line
+  src/config.rs    the configuration file, and what it makes of it
+  spec/            SPEC.md, RULES.md and the cases
+```
+
+## Build and test
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
+rust-anything spec check crates/appproxy    # builds, runs every case, lints
+```
+
+The engine is a git dependency on a private repository, so a build needs access
+to it: `CARGO_NET_GIT_FETCH_WITH_CLI=true` with a credential helper, or a token
+in CI. Once `containerproxy` is on crates.io this becomes a version dependency.
 
 ## Relationship to ShinyProxy
 

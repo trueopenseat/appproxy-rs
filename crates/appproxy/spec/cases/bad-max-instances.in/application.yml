@@ -1,0 +1,5 @@
+proxy:
+  specs:
+    - id: demo
+      container-image: image
+      max-instances: 0

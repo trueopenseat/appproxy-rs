@@ -1,0 +1,4 @@
+bin.name = "appproxyd"
+args = ["check","--config","nope.yml"]
+status.code = 1
+fs.sandbox = true

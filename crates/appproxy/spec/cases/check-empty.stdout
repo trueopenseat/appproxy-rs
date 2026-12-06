@@ -1,0 +1,4 @@
+config: application.yml
+settings: heartbeat-rate=10000ms heartbeat-timeout=60000ms cleanup-interval=20000ms idle-cleanup=on container-wait-time=20000ms default-max-instances=1 default-proxy-max-lifetime=unlimited
+specs: 0
+ok

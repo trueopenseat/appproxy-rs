@@ -1,0 +1,21 @@
+[package]
+name = "appproxy"
+description = "Serves containerised data applications to signed-in users, one instance per user."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "appproxyd"
+path = "src/main.rs"
+
+[dependencies]
+# The engine. A path dependency while both repositories are developed side by
+# side; a version once it is published.
+containerproxy = { git = "https://github.com/trueopenseat/containerproxy-rs", branch = "main" }
+clap.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true

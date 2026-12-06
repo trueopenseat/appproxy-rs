@@ -1,0 +1,16 @@
+proxy:
+  heartbeat-rate: 5000
+  heartbeat-timeout: 0
+  container-wait-time: 30000
+  default-max-instances: 2
+  default-proxy-max-lifetime: 120
+  specs:
+    - id: demo
+      display-name: İstanbul demo
+      container-image: openanalytics/shiny-proxy-demo
+      max-instances: 3
+      heartbeat-timeout: 30000
+      max-lifetime: 60
+    - id: other
+      container-image: ghcr.io/example/other:1.2.3
+      max-lifetime: -1

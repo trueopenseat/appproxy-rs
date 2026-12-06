@@ -1,0 +1,6 @@
+config: application.yml
+settings: heartbeat-rate=5000ms heartbeat-timeout=0ms cleanup-interval=10000ms idle-cleanup=off container-wait-time=30000ms default-max-instances=2 default-proxy-max-lifetime=120min
+specs: 2
+spec demo: image=openanalytics/shiny-proxy-demo max-instances=3 heartbeat-timeout=30000ms max-lifetime=60min display-name=İstanbul demo
+spec other: image=ghcr.io/example/other:1.2.3 max-instances=2 heartbeat-timeout=0ms max-lifetime=unlimited display-name=-
+ok

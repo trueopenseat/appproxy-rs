@@ -1,0 +1,4 @@
+bin.name = "appproxyd"
+args = ["serve"]
+status.code = 3
+fs.sandbox = true

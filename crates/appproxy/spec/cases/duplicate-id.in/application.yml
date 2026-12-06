@@ -1,0 +1,6 @@
+proxy:
+  specs:
+    - id: demo
+      container-image: image
+    - id: demo
+      container-image: other
