@@ -3,12 +3,12 @@
 //! The keys are the ones of a ShinyProxy application.yml: proxy.specs and the
 //! settings around it, in kebab-case, plus a server section of our own. Keys
 //! this version does not know are ignored, so a configuration written for a
-//! fuller server still loads.
+//! fuller server still loads, and they are reported as warnings.
 
 use containerproxy::dispatcher::OnePerUser;
 use containerproxy::heartbeat::HeartbeatConfig;
 use containerproxy::model::ProxySpec;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::time::Duration;
@@ -408,13 +408,280 @@ fn lifetime_text(minutes: i64) -> String {
     }
 }
 
+/// What a configuration says, in a shape a script reads as easily as a person.
+#[derive(Debug, Clone, Serialize)]
+pub struct Summary {
+    /// The file, as it was named on the command line.
+    pub config: String,
+    pub settings: SettingsSummary,
+    pub specs: Vec<SpecSummary>,
+    pub backend: &'static str,
+    pub store: &'static str,
+    pub listen: String,
+}
+
+/// The settings of the proxy section, as the server would apply them.
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingsSummary {
+    pub heartbeat_rate: i64,
+    pub heartbeat_timeout: i64,
+    /// In milliseconds.
+    pub cleanup_interval: i64,
+    pub idle_cleanup: bool,
+    pub container_wait_time: i64,
+    pub default_max_instances: i64,
+    /// In minutes. -1 is unlimited.
+    pub default_proxy_max_lifetime: i64,
+}
+
+/// One app definition, with the limits the server would apply.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpecSummary {
+    pub id: String,
+    pub image: String,
+    pub max_instances: u32,
+    /// In milliseconds.
+    pub heartbeat_timeout: i64,
+    /// In minutes. None is unlimited.
+    pub max_lifetime: Option<i64>,
+    pub display_name: Option<String>,
+    pub container_port: Option<u16>,
+    pub slots: Option<u32>,
+    pub pre_initialise: Option<u32>,
+    /// How many environment variables the container gets.
+    pub env: usize,
+    /// How many volumes the container gets.
+    pub volumes: usize,
+    pub network: Option<String>,
+    pub command: Option<Vec<String>>,
+    pub access: Vec<String>,
+    pub access_groups: Vec<String>,
+}
+
+impl Summary {
+    /// The lines \`appproxyd check\` prints.
+    pub fn to_text(&self) -> String {
+        let settings = &self.settings;
+        let mut lines = vec![
+            format!("config: {}", self.config),
+            format!(
+                "settings: heartbeat-rate={}ms heartbeat-timeout={}ms cleanup-interval={}ms idle-cleanup={} container-wait-time={}ms default-max-instances={} default-proxy-max-lifetime={}",
+                settings.heartbeat_rate,
+                settings.heartbeat_timeout,
+                settings.cleanup_interval,
+                if settings.idle_cleanup { "on" } else { "off" },
+                settings.container_wait_time,
+                settings.default_max_instances,
+                lifetime_text(settings.default_proxy_max_lifetime),
+            ),
+            format!("specs: {}", self.specs.len()),
+        ];
+        for spec in &self.specs {
+            let lifetime = match spec.max_lifetime {
+                Some(minutes) => format!("{minutes}min"),
+                None => "unlimited".to_string(),
+            };
+            let mut line = format!(
+                "spec {}: image={} max-instances={} heartbeat-timeout={}ms max-lifetime={lifetime} display-name={}",
+                spec.id,
+                spec.image,
+                spec.max_instances,
+                spec.heartbeat_timeout,
+                spec.display_name.as_deref().unwrap_or("-"),
+            );
+            // What the definition sets beyond the basics is appended, so that a
+            // definition that sets nothing extra prints as it always has.
+            if let Some(port) = spec.container_port {
+                line.push_str(&format!(" container-port={port}"));
+            }
+            if let Some(slots) = spec.slots {
+                line.push_str(&format!(" slots={slots}"));
+            }
+            if let Some(pre_initialise) = spec.pre_initialise {
+                line.push_str(&format!(" pre-initialise={pre_initialise}"));
+            }
+            if spec.env > 0 {
+                line.push_str(&format!(" env={}", spec.env));
+            }
+            if spec.volumes > 0 {
+                line.push_str(&format!(" volumes={}", spec.volumes));
+            }
+            if let Some(network) = &spec.network {
+                line.push_str(&format!(" network={network}"));
+            }
+            if let Some(command) = &spec.command {
+                line.push_str(&format!(" command={}", command.join(" ")));
+            }
+            if !spec.access.is_empty() {
+                line.push_str(&format!(" access={}", spec.access.join(",")));
+            }
+            if !spec.access_groups.is_empty() {
+                line.push_str(&format!(" access-groups={}", spec.access_groups.join(",")));
+            }
+            lines.push(line);
+        }
+        lines.push(format!("backend: {}", self.backend));
+        lines.push(format!("store: {}", self.store));
+        lines.push(format!("listen: {}", self.listen));
+        lines.push("ok".to_string());
+        let mut report = lines.join("\n");
+        report.push('\n');
+        report
+    }
+
+    /// The same, as JSON.
+    pub fn to_json(&self) -> String {
+        let mut json = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string());
+        json.push('\n');
+        json
+    }
+}
+
+/// The keys each section reads. A key that is not here is reported, so that a
+/// misspelling does not pass unnoticed. Add a key here when one is added to
+/// the struct beside it.
+const TOP_KEYS: &[&str] = &["server", "proxy"];
+const SERVER_KEYS: &[&str] = &["port", "bind-address", "secure-cookies", "metrics-public"];
+const PROXY_KEYS: &[&str] = &[
+    "specs",
+    "heartbeat-rate",
+    "heartbeat-timeout",
+    "container-wait-time",
+    "default-max-instances",
+    "default-proxy-max-lifetime",
+    "title",
+    "backend",
+    "docker",
+    "kubernetes",
+    "store",
+    "store-path",
+    "users",
+    "oidc",
+    "session-timeout",
+];
+const DOCKER_KEYS: &[&str] = &["host", "published-host", "network"];
+const KUBERNETES_KEYS: &[&str] = &[
+    "base-url",
+    "namespace",
+    "service-domain",
+    "token-file",
+    "ca-file",
+    "image-pull-policy",
+    "service-account",
+];
+const USER_KEYS: &[&str] = &["name", "password", "password-sha256", "groups", "admin"];
+const OIDC_KEYS: &[&str] = &[
+    "issuer",
+    "client-id",
+    "client-secret",
+    "redirect-uri",
+    "username-claim",
+    "groups-claim",
+    "admin-claim",
+    "admin-value",
+];
+const SPEC_KEYS: &[&str] = &[
+    "id",
+    "display-name",
+    "container-image",
+    "max-instances",
+    "heartbeat-timeout",
+    "max-lifetime",
+    "container-port",
+    "container-env",
+    "container-labels",
+    "volumes",
+    "network",
+    "command",
+    "slots",
+    "pre-initialise",
+    "access",
+    "access-groups",
+];
+
+/// The keys of a configuration file that this version does not read, as paths
+/// such as \`proxy.specs[0].containerimage\`.
+pub fn unknown_keys(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return out;
+    };
+    let Some(root) = value.as_mapping() else {
+        return out;
+    };
+    report_unknown(root, "", TOP_KEYS, &mut out);
+    if let Some(section) = field(root, "server") {
+        report_unknown_section(section, "server", SERVER_KEYS, &mut out);
+    }
+    let Some(proxy) = field(root, "proxy").and_then(serde_yaml::Value::as_mapping) else {
+        return out;
+    };
+    report_unknown(proxy, "proxy", PROXY_KEYS, &mut out);
+    for (name, known) in [
+        ("docker", DOCKER_KEYS),
+        ("kubernetes", KUBERNETES_KEYS),
+        ("oidc", OIDC_KEYS),
+    ] {
+        if let Some(section) = field(proxy, name) {
+            report_unknown_section(section, &format!("proxy.{name}"), known, &mut out);
+        }
+    }
+    for (name, known) in [("specs", SPEC_KEYS), ("users", USER_KEYS)] {
+        let items = field(proxy, name).and_then(serde_yaml::Value::as_sequence);
+        for (index, item) in items.into_iter().flatten().enumerate() {
+            report_unknown_section(item, &format!("proxy.{name}[{index}]"), known, &mut out);
+        }
+    }
+    out
+}
+
+fn field<'a>(mapping: &'a serde_yaml::Mapping, name: &str) -> Option<&'a serde_yaml::Value> {
+    mapping.get(serde_yaml::Value::String(name.to_string()))
+}
+
+fn report_unknown_section(
+    value: &serde_yaml::Value,
+    path: &str,
+    known: &[&str],
+    out: &mut Vec<String>,
+) {
+    if let Some(mapping) = value.as_mapping() {
+        report_unknown(mapping, path, known, out);
+    }
+}
+
+fn report_unknown(
+    mapping: &serde_yaml::Mapping,
+    path: &str,
+    known: &[&str],
+    out: &mut Vec<String>,
+) {
+    for key in mapping.keys() {
+        let Some(name) = key.as_str() else { continue };
+        if !known.contains(&name) {
+            out.push(if path.is_empty() {
+                name.to_string()
+            } else {
+                format!("{path}.{name}")
+            });
+        }
+    }
+}
+
 impl Config {
     /// Read a configuration file's text and refuse it when it is not usable.
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
+        Self::parse(text).map(|(config, _)| config)
+    }
+
+    /// Read a configuration file's text, and also say which keys of it this
+    /// version does not read. A file that is refused has no warnings to
+    /// report: there is nothing to warn about in a file that is not used.
+    pub fn parse(text: &str) -> Result<(Self, Vec<String>), ConfigError> {
         let config: Self =
             serde_yaml::from_str(text).map_err(|error| ConfigError::Invalid(error.to_string()))?;
         config.validate()?;
-        Ok(config)
+        Ok((config, unknown_keys(text)))
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -519,6 +786,14 @@ impl Config {
             let Some(id) = trimmed(&spec.id) else {
                 return Err(ConfigError::NoId(index + 1));
             };
+            if !id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+            }) {
+                return Err(ConfigError::BadSpec {
+                    id: id.to_string(),
+                    what: "id may only hold letters, digits, dots, dashes and underscores",
+                });
+            }
             if !seen.insert(id.to_string()) {
                 return Err(ConfigError::DuplicateId(id.to_string()));
             }
@@ -688,88 +963,68 @@ impl Config {
             .collect()
     }
 
-    /// What appproxyd check prints: one line per setting group and per app,
-    /// with the values the server would apply, then ok.
-    pub fn report(&self, path: &str) -> String {
+    /// What the configuration says, in a shape a script reads as easily as a
+    /// person.
+    pub fn summary(&self, path: &str) -> Summary {
         let proxy = &self.proxy;
         let heartbeat = self.heartbeat();
         let dispatcher = self.dispatcher();
-        let specs = self.to_engine();
-        let mut lines = vec![
-            format!("config: {path}"),
-            format!(
-                "settings: heartbeat-rate={}ms heartbeat-timeout={}ms cleanup-interval={}ms idle-cleanup={} container-wait-time={}ms default-max-instances={} default-proxy-max-lifetime={}",
-                proxy.heartbeat_rate,
-                proxy.heartbeat_timeout,
-                heartbeat.cleanup_interval().as_millis(),
-                if heartbeat.idle_cleanup_enabled() {
-                    "on"
-                } else {
-                    "off"
-                },
-                proxy.container_wait_time,
-                dispatcher.default_max_instances,
-                lifetime_text(proxy.default_proxy_max_lifetime),
-            ),
-            format!("specs: {}", specs.len()),
-        ];
-        for (spec, definition) in specs.iter().zip(self.proxy.specs.iter()) {
-            let max_instances = spec
-                .max_instances
-                .unwrap_or(dispatcher.default_max_instances);
-            let timeout = spec.heartbeat_timeout.unwrap_or(heartbeat.timeout);
-            let lifetime = match spec.max_lifetime {
-                Some(duration) => format!("{}min", duration.as_secs() / 60),
-                None => "unlimited".to_string(),
-            };
-            let mut line = format!(
-                "spec {}: image={} max-instances={max_instances} heartbeat-timeout={}ms max-lifetime={lifetime} display-name={}",
-                spec.id,
-                spec.container_image,
-                timeout.as_millis(),
-                spec.display_name.as_deref().unwrap_or("-"),
-            );
-            // What the definition sets beyond the basics is appended, so that a
-            // definition that sets nothing extra prints as it always has.
-            if let Some(port) = spec.container_port {
-                line.push_str(&format!(" container-port={port}"));
-            }
-            if let Some(slots) = spec.slots {
-                line.push_str(&format!(" slots={slots}"));
-            }
-            if let Some(pre_initialise) = spec.pre_initialise {
-                line.push_str(&format!(" pre-initialise={pre_initialise}"));
-            }
-            if !spec.env.is_empty() {
-                line.push_str(&format!(" env={}", spec.env.len()));
-            }
-            if !spec.volumes.is_empty() {
-                line.push_str(&format!(" volumes={}", spec.volumes.len()));
-            }
-            if let Some(network) = &spec.network {
-                line.push_str(&format!(" network={network}"));
-            }
-            if let Some(command) = &spec.command {
-                line.push_str(&format!(" command={}", command.join(" ")));
-            }
-            if !definition.access.is_empty() {
-                line.push_str(&format!(" access={}", definition.access.join(",")));
-            }
-            if !definition.access_groups.is_empty() {
-                line.push_str(&format!(
-                    " access-groups={}",
-                    definition.access_groups.join(",")
-                ));
-            }
-            lines.push(line);
+        let specs = self
+            .to_engine()
+            .into_iter()
+            .zip(self.proxy.specs.iter())
+            .map(|(spec, definition)| SpecSummary {
+                id: spec.id,
+                image: spec.container_image,
+                max_instances: spec
+                    .max_instances
+                    .unwrap_or(dispatcher.default_max_instances),
+                heartbeat_timeout: spec
+                    .heartbeat_timeout
+                    .unwrap_or(heartbeat.timeout)
+                    .as_millis() as i64,
+                max_lifetime: spec
+                    .max_lifetime
+                    .map(|duration| (duration.as_secs() / 60) as i64),
+                display_name: spec.display_name,
+                container_port: spec.container_port,
+                slots: spec.slots,
+                pre_initialise: spec.pre_initialise,
+                env: spec.env.len(),
+                volumes: spec.volumes.len(),
+                network: spec.network,
+                command: spec.command,
+                access: definition.access.clone(),
+                access_groups: definition.access_groups.clone(),
+            })
+            .collect();
+        Summary {
+            config: path.to_string(),
+            settings: SettingsSummary {
+                heartbeat_rate: proxy.heartbeat_rate,
+                heartbeat_timeout: proxy.heartbeat_timeout,
+                cleanup_interval: heartbeat.cleanup_interval().as_millis() as i64,
+                idle_cleanup: heartbeat.idle_cleanup_enabled(),
+                container_wait_time: proxy.container_wait_time,
+                default_max_instances: i64::from(dispatcher.default_max_instances),
+                default_proxy_max_lifetime: proxy.default_proxy_max_lifetime,
+            },
+            specs,
+            backend: proxy.backend.name(),
+            store: proxy.store.name(),
+            listen: self.listen(),
         }
-        lines.push(format!("backend: {}", proxy.backend.name()));
-        lines.push(format!("store: {}", proxy.store.name()));
-        lines.push(format!("listen: {}", self.listen()));
-        lines.push("ok".to_string());
-        let mut report = lines.join("\n");
-        report.push('\n');
-        report
+    }
+
+    /// What appproxyd check prints: one line per setting group and per app,
+    /// with the values the server would apply, then ok.
+    pub fn report(&self, path: &str) -> String {
+        self.summary(path).to_text()
+    }
+
+    /// The same, as JSON.
+    pub fn report_json(&self, path: &str) -> String {
+        self.summary(path).to_json()
     }
 }
 
@@ -1047,5 +1302,175 @@ proxy:
         assert!(rules[0].allows("bob", &["analysts".to_string()]));
         assert!(!rules[0].allows("bob", &["others".to_string()]));
         assert!(rules[1].allows("bob", &[]));
+    }
+
+    const ALL_KEYS_WITH_USERS: &str = "
+server:
+  port: 9000
+  bind-address: 127.0.0.1
+  secure-cookies: true
+  metrics-public: true
+proxy:
+  heartbeat-rate: 5000
+  heartbeat-timeout: 30000
+  container-wait-time: 10000
+  default-max-instances: 2
+  default-proxy-max-lifetime: 60
+  title: Apps
+  backend: kubernetes
+  store: sqlite
+  store-path: /var/lib/appproxy.db
+  session-timeout: 30
+  docker:
+    host: unix:///var/run/docker.sock
+    published-host: 127.0.0.1
+    network: apps
+  kubernetes:
+    base-url: https://kubernetes.default.svc
+    namespace: apps
+    service-domain: cluster.local
+    token-file: /var/run/secrets/token
+    ca-file: /var/run/secrets/ca.crt
+    image-pull-policy: IfNotPresent
+    service-account: appproxy
+  users:
+    - name: alice
+      password: secret
+      groups: [analysts]
+      admin: true
+  specs:
+    - id: demo
+      display-name: Demo
+      container-image: image
+      max-instances: 3
+      heartbeat-timeout: 1000
+      max-lifetime: 30
+      container-port: 3838
+      container-env:
+        FOO: bar
+      container-labels:
+        team: data
+      volumes: ['/data:/srv/data:ro']
+      network: apps
+      command: [R, -e, 'shiny::runApp()']
+      slots: 4
+      pre-initialise: 2
+      access: [alice]
+      access-groups: [analysts]
+";
+
+    const ALL_KEYS_WITH_OIDC: &str = "
+proxy:
+  oidc:
+    issuer: https://login.example.com
+    client-id: app
+    client-secret: secret
+    redirect-uri: https://apps.example.com/login/oidc/callback
+    username-claim: preferred_username
+    groups-claim: groups
+    admin-claim: roles
+    admin-value: admin
+  specs:
+    - id: demo
+      container-image: image
+";
+
+    #[test]
+    fn every_key_this_version_reads_is_accepted_without_a_warning() {
+        for text in [ALL_KEYS_WITH_USERS, ALL_KEYS_WITH_OIDC] {
+            let (config, unknown) = Config::parse(text).expect("valid");
+            assert!(unknown.is_empty(), "{unknown:?}");
+            assert_eq!(config.proxy.specs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn keys_this_version_does_not_read_are_reported_with_their_path() {
+        let (config, unknown) = Config::parse(
+            "
+server:
+  port: 8080
+  prot: 1
+proxy:
+  titel: Apps
+  docker:
+    hosts: unix:///var/run/docker.sock
+  users:
+    - name: alice
+      password: secret
+      group: [analysts]
+  specs:
+    - id: demo
+      container-image: image
+      containerimage: other
+      max-instance: 2
+",
+        )
+        .expect("valid");
+        assert_eq!(
+            unknown,
+            vec![
+                "server.prot".to_string(),
+                "proxy.titel".to_string(),
+                "proxy.docker.hosts".to_string(),
+                "proxy.specs[0].containerimage".to_string(),
+                "proxy.specs[0].max-instance".to_string(),
+                "proxy.users[0].group".to_string(),
+            ]
+        );
+        // The keys that are not read are still ignored.
+        assert_eq!(config.proxy.specs[0].max_instances, None);
+    }
+
+    #[test]
+    fn a_file_that_is_refused_has_no_warnings_to_report() {
+        let error = Config::parse("proxy:\n  specs:\n    - id: demo\n").expect_err("refused");
+        assert_eq!(error, ConfigError::NoImage("demo".to_string()));
+    }
+
+    #[test]
+    fn an_id_may_only_hold_letters_digits_dots_dashes_and_underscores() {
+        let (config, unknown) =
+            Config::parse("proxy:\n  specs:\n    - id: my.app-1_x\n      container-image: image\n")
+                .expect("valid");
+        assert_eq!(config.proxy.specs[0].id.as_deref(), Some("my.app-1_x"));
+        assert!(unknown.is_empty());
+
+        for id in ["my app", "demo/1", "démo", "a+b"] {
+            let error = Config::from_yaml(&format!(
+                "proxy:\n  specs:\n    - id: '{id}'\n      container-image: image\n"
+            ))
+            .expect_err("refused");
+            assert_eq!(
+                error,
+                ConfigError::BadSpec {
+                    id: id.to_string(),
+                    what: "id may only hold letters, digits, dots, dashes and underscores",
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn the_report_is_the_same_as_text_and_as_json() {
+        let config = Config::from_yaml(MINIMAL).expect("valid");
+        let text = config.report("application.yml");
+        assert_eq!(text, config.summary("application.yml").to_text());
+        assert!(text.ends_with("ok\n"), "{text}");
+
+        let json: serde_json::Value =
+            serde_json::from_str(&config.report_json("application.yml")).expect("json");
+        assert_eq!(json["config"], "application.yml");
+        assert_eq!(json["backend"], "docker");
+        assert_eq!(json["store"], "memory");
+        assert_eq!(json["listen"], "0.0.0.0:8080");
+        assert_eq!(json["settings"]["idle_cleanup"], true);
+        assert_eq!(json["settings"]["default_max_instances"], 1);
+        assert_eq!(json["settings"]["default_proxy_max_lifetime"], -1);
+        assert_eq!(json["specs"][0]["id"], "demo");
+        assert_eq!(json["specs"][0]["image"], "openanalytics/shiny-proxy-demo");
+        assert_eq!(json["specs"][0]["max_instances"], 1);
+        assert_eq!(json["specs"][0]["max_lifetime"], serde_json::Value::Null);
+        assert_eq!(json["specs"][0]["env"], 0);
     }
 }

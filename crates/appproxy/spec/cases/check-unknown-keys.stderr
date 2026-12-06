@@ -1,0 +1,4 @@
+warning: unknown key server.prot
+warning: unknown key proxy.hide-navbar
+warning: unknown key proxy.specs[0].containerimage
+warning: unknown key proxy.specs[0].max-instance

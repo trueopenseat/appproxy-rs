@@ -6,7 +6,8 @@ would apply, and serves the applications it lists.
 
 ## Inputs
 
--   A subcommand: check or serve.
+-   A subcommand: check or serve. check also takes --json, which changes
+    what it prints.
 -   --config <path>, default application.yml, relative to the working directory.
 -   The file: YAML with a proxy section and an optional server section.
     Recognised keys, in kebab-case:
@@ -24,7 +25,12 @@ would apply, and serves the applications it lists.
     -   proxy.kubernetes: base-url, namespace, service-domain, token-file,
         ca-file, image-pull-policy, service-account
     -   server: port, bind-address, secure-cookies, metrics-public
--   Keys that are not listed are ignored.
+-   An id may only hold letters, digits, dots, dashes and underscores.
+-   Keys that are not listed are ignored, so a file written for a fuller
+    server still loads. Each of them is reported on standard error, by check
+    and by serve alike, as `warning: unknown key <path>`, where the path is
+    for example `proxy.specs[0].containerimage`. A file that is refused has
+    no warnings: there is nothing to warn about in a file that is not used.
 
 ## Outputs
 
@@ -43,6 +49,17 @@ Values are the ones the server would apply: a definition that leaves a limit uns
 shows the setting's value. What a definition sets beyond the basics is appended to
 its line, so a definition that sets nothing extra prints as it always has. Exit
 codes: 0 when the file is usable, 1 when it is not, 2 for a usage error.
+
+With --json, check prints the same report as one JSON object instead of lines
+of text, and exits as it does without it. The object holds `config`,
+`settings` (heartbeat_rate, heartbeat_timeout, cleanup_interval, idle_cleanup,
+container_wait_time, default_max_instances, default_proxy_max_lifetime),
+`specs` (one object per definition: id, image, max_instances,
+heartbeat_timeout, max_lifetime, display_name, container_port, slots,
+pre_initialise, env, volumes, network, command, access, access_groups),
+`backend`, `store` and `listen`. Names are the kebab-case keys of the file
+written with underscores; durations are milliseconds, and max_lifetime is
+minutes, or null when it is unlimited. Warnings stay on standard error.
 
 serve reads the same file, takes up again what a previous run left behind, and
 listens on the address the file names. It answers:
@@ -120,7 +137,9 @@ One line on standard error, error: <what>, nothing on standard output, exit code
 -   duplicate spec id: <id>
 -   spec <position> has no id — the position counts from 1.
 -   spec <id> has no container-image
--   spec <id>: <what> — one value of a definition is out of range.
+-   spec <id>: <what> — one value of a definition is out of range, for
+    example an id that holds a character outside letters, digits, dots,
+    dashes and underscores.
 -   <what> — one setting of the proxy section is out of range.
 -   user <name>: <what> — a user of the file cannot sign in.
 
@@ -135,7 +154,4 @@ specification, in `deploy/README.md`.
 
 ## Open questions
 
--   [ ] Should unknown keys be reported as warnings instead of ignored silently?
--   [ ] Should check offer --json for machine use?
 -   [ ] Is serde_yaml the YAML library to keep? It is deprecated upstream.
--   [ ] Should spec ids be restricted to a URL-safe character set?

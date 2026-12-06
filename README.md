@@ -9,7 +9,9 @@ starts the containers and proxies traffic into them.
 
 `appproxyd check` reads a ShinyProxy-style `application.yml` (`proxy.specs`)
 and reports what a server would apply: the heartbeat rule, the limits, the
-backend, the store, the address, and one line per app.
+backend, the store, the address, and one line per app. With `--json` it prints
+the same report as one JSON object. Keys this version does not read are ignored,
+and each is reported as `warning: unknown key <path>` on standard error.
 
 `appproxyd serve` starts the server: it takes up again what a previous run left
 behind, lists the applications a user may use, starts one instance per user on

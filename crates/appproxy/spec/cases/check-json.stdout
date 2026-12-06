@@ -1,0 +1,51 @@
+{
+  "config": "application.yml",
+  "settings": {
+    "heartbeat_rate": 5000,
+    "heartbeat_timeout": 0,
+    "cleanup_interval": 10000,
+    "idle_cleanup": false,
+    "container_wait_time": 30000,
+    "default_max_instances": 2,
+    "default_proxy_max_lifetime": 120
+  },
+  "specs": [
+    {
+      "id": "demo",
+      "image": "openanalytics/shiny-proxy-demo",
+      "max_instances": 3,
+      "heartbeat_timeout": 30000,
+      "max_lifetime": 60,
+      "display_name": "İstanbul demo",
+      "container_port": null,
+      "slots": null,
+      "pre_initialise": null,
+      "env": 0,
+      "volumes": 0,
+      "network": null,
+      "command": null,
+      "access": [],
+      "access_groups": []
+    },
+    {
+      "id": "other",
+      "image": "ghcr.io/example/other:1.2.3",
+      "max_instances": 2,
+      "heartbeat_timeout": 0,
+      "max_lifetime": null,
+      "display_name": null,
+      "container_port": null,
+      "slots": null,
+      "pre_initialise": null,
+      "env": 0,
+      "volumes": 0,
+      "network": null,
+      "command": null,
+      "access": [],
+      "access_groups": []
+    }
+  ],
+  "backend": "docker",
+  "store": "memory",
+  "listen": "0.0.0.0:8080"
+}

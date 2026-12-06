@@ -27,6 +27,9 @@ enum Command {
         /// The configuration file to read.
         #[arg(short, long, default_value = "application.yml")]
         config: PathBuf,
+        /// Print the report as JSON instead of lines of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Serve the applications the configuration file lists.
     Serve {
@@ -50,7 +53,7 @@ fn main() -> ExitCode {
     };
     runtime.block_on(async move {
         match cli.command {
-            Command::Check { config } => match check(&config) {
+            Command::Check { config, json } => match check(&config, json) {
                 Ok(report) => {
                     print!("{report}");
                     ExitCode::SUCCESS
@@ -71,19 +74,36 @@ fn main() -> ExitCode {
     })
 }
 
-fn read(path: &Path) -> Result<Config, ConfigError> {
+/// Read a configuration file, with the keys of it this version does not know.
+fn read(path: &Path) -> Result<(Config, Vec<String>), ConfigError> {
     let text = std::fs::read_to_string(path)
         .map_err(|_| ConfigError::Unreadable(path.display().to_string()))?;
-    Config::from_yaml(&text)
+    Config::parse(&text)
 }
 
-fn check(path: &Path) -> Result<String, ConfigError> {
-    let config = read(path)?;
-    Ok(config.report(&path.display().to_string()))
+/// Say which keys of the file this version does not read. A key that is not
+/// read is ignored, so this is a warning and not an error.
+fn warn(unknown: &[String]) {
+    for key in unknown {
+        eprintln!("warning: unknown key {key}");
+    }
+}
+
+fn check(path: &Path, json: bool) -> Result<String, ConfigError> {
+    let (config, unknown) = read(path)?;
+    warn(&unknown);
+    let path = path.display().to_string();
+    Ok(if json {
+        config.report_json(&path)
+    } else {
+        config.report(&path)
+    })
 }
 
 async fn run(path: &Path) -> Result<(), String> {
-    let config = Arc::new(read(path).map_err(|error| error.to_string())?);
+    let (config, unknown) = read(path).map_err(|error| error.to_string())?;
+    warn(&unknown);
+    let config = Arc::new(config);
     let state = AppState::from_config(config.clone()).map_err(|error| error.to_string())?;
     let report = state.recover().await;
     println!(

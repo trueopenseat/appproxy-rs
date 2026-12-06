@@ -1,9 +1,13 @@
 server:
   port: 8080
+  prot: 8080
 proxy:
   title: My apps
+  hide-navbar: true
   specs:
     - id: demo
       container-image: openanalytics/shiny-proxy-demo
+      containerimage: other
+      max-instance: 2
       container-env:
         FOO: bar
