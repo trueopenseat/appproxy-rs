@@ -6,6 +6,7 @@ use crate::config::OidcSection;
 use crate::http::HttpClient;
 use crate::login::{BoxFuture, LoginFlow, Outcome, encode, parse_query};
 use crate::session::random_token;
+use crate::state::PublicContent;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -336,6 +337,7 @@ impl OidcLogin {
             name,
             groups,
             admin,
+            guest: false,
         })
     }
 
@@ -370,7 +372,11 @@ fn algorithm_name(alg: Algorithm) -> &'static str {
 }
 
 impl LoginFlow for OidcLogin {
-    fn page(&self, _next: &str) -> Option<String> {
+    fn kind(&self) -> &'static str {
+        "oidc"
+    }
+
+    fn page(&self, _next: &str, _public: &PublicContent) -> Option<String> {
         None
     }
 

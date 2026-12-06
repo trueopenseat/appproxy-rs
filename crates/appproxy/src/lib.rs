@@ -5,8 +5,10 @@
 //! WebSocket traffic into it.
 
 pub mod admin;
+pub mod api;
 pub mod auth;
 pub mod config;
+pub mod files;
 pub mod http;
 pub mod login;
 pub mod oidc;

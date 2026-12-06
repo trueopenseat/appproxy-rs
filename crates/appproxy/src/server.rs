@@ -2,7 +2,9 @@
 //! endpoints an application and a browser use to keep an instance alive.
 
 use crate::admin;
+use crate::api;
 use crate::auth::User;
+use crate::files;
 use crate::login::{Outcome, encode, parse_query, safe_next};
 use crate::pages;
 use crate::session;
@@ -139,16 +141,13 @@ pub(crate) fn redirect(location: &str) -> Response<ProxyBody> {
         .expect("response")
 }
 
-/// The instance, when it exists and belongs to the user (or the user
-/// administers the server). The one container of a definition that serves
-/// everybody belongs to nobody, and is open to everybody who may use the
-/// application.
+/// The instance, when it exists and the user may open it. The containers of
+/// a definition that serves everybody belong to nobody, and are open to
+/// everybody who may use the application, and to any visitor when the
+/// application is public.
 fn owned(state: &AppState, user: &User, proxy_id: &str) -> Option<Proxy> {
     let proxy = state.engine.get(proxy_id)?;
-    if proxy.user_id == user.id || user.admin {
-        return Some(proxy);
-    }
-    (state.engine.is_single(proxy_id) && state.may_use(user, &proxy.spec_id)).then_some(proxy)
+    state.may_open(Some(user), &proxy).then_some(proxy)
 }
 
 async fn handle(
@@ -174,12 +173,22 @@ async fn handle(
         .collect();
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
 
-    // Signing in and signing out need no user.
+    let read = request.method() == http::Method::GET;
+
+    // What needs no user at all.
     match parts.as_slice() {
         ["login"] => return Ok(login(&state, request, &raw_query).await),
         ["login", "oidc"] => return Ok(begin_oidc(&state, &raw_query).await),
         ["login", "oidc", "callback"] => return Ok(callback_oidc(&state, &raw_query).await),
         ["logout"] => return Ok(logout(&state, &request)),
+        ["public", rest @ ..] if read => return Ok(public_files(&state, rest).await),
+        ["ui", rest @ ..] if read => return Ok(frontend(&state, rest).await),
+        ["api", "v1", rest @ ..] => {
+            let user = state.auth.identify(&request);
+            return Ok(api::handle(&state, user.as_ref(), rest, request).await);
+        }
+        // A frontend somebody brings is the front page of this server.
+        [] if state.frontend.is_some() => return Ok(redirect("/ui/")),
         _ => {}
     }
 
@@ -187,11 +196,11 @@ async fn handle(
         if path == "/metrics" && state.config.metrics_public() {
             return Ok(admin::metrics(&state, &crate::auth::User::new("metrics")));
         }
-        return Ok(unauthenticated(&state, &request, &path, &query));
+        return Ok(guest(&state, request, &parts, &path, &query).await);
     };
 
     let response = match parts.as_slice() {
-        [] => index(&state, &user),
+        [] | ["classic"] => index(&state, &user),
         ["app", spec_id] => start_app(&state, &user, spec_id),
         ["app_i", proxy_id] => wrapper(&state, &user, proxy_id),
         ["app_proxy", proxy_id, rest @ ..] => {
@@ -218,6 +227,53 @@ async fn handle(
     Ok(response)
 }
 
+/// The files of the public directory, which need no user.
+async fn public_files(state: &AppState, rest: &[&str]) -> Response<ProxyBody> {
+    match &state.public_dir {
+        Some(root) => files::serve(root, "/public/", rest, Some("index.html"), true).await,
+        None => text(StatusCode::NOT_FOUND, "this server has no public files\n"),
+    }
+}
+
+/// The frontend somebody brings, which needs no user either: it signs in
+/// through the API.
+async fn frontend(state: &AppState, rest: &[&str]) -> Response<ProxyBody> {
+    match &state.frontend {
+        Some(root) => files::serve(root, "/ui/", rest, Some("index.html"), false).await,
+        None => text(StatusCode::NOT_FOUND, "this server has no frontend\n"),
+    }
+}
+
+/// What a request without a user gets when it asks for something public: an
+/// application that opens without signing in, or one of its instances.
+/// Anything else is sent to the sign-in page, or refused.
+async fn guest(
+    state: &AppState,
+    request: Request<Incoming>,
+    parts: &[&str],
+    path: &str,
+    query: &str,
+) -> Response<ProxyBody> {
+    let visitor = User::guest();
+    let read = request.method() == http::Method::GET;
+    let open = |id: &str| {
+        state
+            .engine
+            .get(id)
+            .is_some_and(|proxy| state.may_open(None, &proxy))
+    };
+    match parts {
+        ["app", spec_id] if read && state.is_public(spec_id) => start_app(state, &visitor, spec_id),
+        ["app_i", id] if read && open(id) => wrapper(state, &visitor, id),
+        ["app_proxy", id, rest @ ..] if open(id) => {
+            proxy_into(state, &visitor, id, rest, query, request).await
+        }
+        ["heartbeat", id] if read && open(id) => heartbeat(state, &visitor, id),
+        ["status", id] if read && open(id) => status(state, &visitor, id).await,
+        _ => unauthenticated(state, &request, path, query),
+    }
+}
+
 fn index(state: &AppState, user: &User) -> Response<ProxyBody> {
     let specs = state.visible_specs(user);
     let running: Vec<Proxy> = state
@@ -230,10 +286,7 @@ fn index(state: &AppState, user: &User) -> Response<ProxyBody> {
                     || (state.engine.is_single(&proxy.id) && state.may_use(user, &proxy.spec_id)))
         })
         .collect();
-    html(
-        StatusCode::OK,
-        pages::index(state.config.title(), user, &specs, &running, state.open),
-    )
+    html(StatusCode::OK, pages::index(state, user, &specs, &running))
 }
 
 fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody> {
@@ -246,17 +299,16 @@ fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody
             ),
         );
     };
-    if !state.may_use(user, spec_id) {
+    if !state.may_use(user, spec_id) && !state.is_public(spec_id) {
         return html(
             StatusCode::FORBIDDEN,
             pages::error("Not allowed", "You may not use this application."),
         );
     }
-    let existing = state.engine.list().into_iter().find(|proxy| {
-        proxy.spec_id == spec.id && proxy.user_id == user.id && proxy.status.is_alive()
-    });
-    let id = match existing {
-        Some(proxy) => proxy.id,
+    // An instance that is already there: the user's own, or one of the
+    // containers that serve everybody, chosen the way the definition says.
+    let id = match state.engine.select(&spec.id, &user.id) {
+        Some(id) => id,
         None => match state.engine.request_start(spec, &user.id, "default") {
             Ok(id) => id,
             Err(error) => {
@@ -286,7 +338,8 @@ fn wrapper(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody>
         .unwrap_or_else(|| proxy.spec_id.clone());
     // An instance in a container that serves several users cannot be
     // paused, and neither can one of a runtime that has no pause.
-    let can_pause = proxy.shared.is_none() && state.engine.backend().capabilities().pause;
+    let can_pause =
+        !user.guest && proxy.shared.is_none() && state.engine.backend().capabilities().pause;
     html(StatusCode::OK, pages::wrapper(proxy_id, &name, can_pause))
 }
 
@@ -387,6 +440,15 @@ async fn change_run_state(
             ),
         );
     }
+    if user.guest {
+        return html(
+            StatusCode::FORBIDDEN,
+            pages::error(
+                "Not allowed",
+                "Sign in to pause this application or to start it again.",
+            ),
+        );
+    }
     let result = if pause {
         state.engine.pause(proxy_id).await
     } else {
@@ -441,7 +503,7 @@ async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Res
         if state.auth.identify(&request).is_some() {
             return redirect(&next);
         }
-        return match flow.page(&next) {
+        return match flow.page(&next, &state.public_content()) {
             Some(page) => html(StatusCode::OK, page),
             None => match flow.begin(&next).await {
                 Ok(Some(url)) => redirect(&url),
@@ -461,7 +523,7 @@ async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Res
         Outcome::SignedIn(user, next) => signed_in(state, user, &next),
         Outcome::Refused(message) => html(
             StatusCode::UNAUTHORIZED,
-            pages::login(Some(&message), &next),
+            pages::login(Some(&message), &next, &state.public_content()),
         ),
     }
 }
@@ -518,7 +580,7 @@ fn signed_in(state: &AppState, user: User, next: &str) -> Response<ProxyBody> {
     response
 }
 
-fn set_cookie(response: &mut Response<ProxyBody>, cookie: &str) {
+pub(crate) fn set_cookie(response: &mut Response<ProxyBody>, cookie: &str) {
     if let Ok(value) = http::HeaderValue::from_str(cookie) {
         response
             .headers_mut()
@@ -526,7 +588,7 @@ fn set_cookie(response: &mut Response<ProxyBody>, cookie: &str) {
     }
 }
 
-async fn read_body(request: Request<Incoming>) -> Result<String, Response<ProxyBody>> {
+pub(crate) async fn read_body(request: Request<Incoming>) -> Result<String, Response<ProxyBody>> {
     match request.into_body().collect().await {
         Ok(collected) => {
             let bytes = collected.to_bytes();

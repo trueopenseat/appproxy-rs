@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub</title>
+<style>
+:root { color-scheme: light dark; --bg: #f5f6f8; --card: #fff; --line: #dfe3e8; --text: #1b1f24; --muted: #5b6470; --accent: #1a56db; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171c; --card: #1c2027; --line: #2c333d; --text: #e8eaed; --muted: #9aa3ae; --accent: #7aa7ff; } }
+* { box-sizing: border-box; }
+body { font-family: system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+header { display: flex; gap: 1rem; align-items: baseline; padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { font-size: 1.1rem; margin: 0; }
+header .who { margin-left: auto; color: var(--muted); font-size: 0.9rem; }
+main { padding: 1.5rem; max-width: 70rem; margin: 0 auto; }
+.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 0.6rem; padding: 1rem; }
+.card h3 { margin: 0 0 0.3rem; font-size: 1rem; }
+.badge { font-size: 0.75rem; border: 1px solid var(--line); border-radius: 1rem; padding: 0.1rem 0.45rem; color: var(--muted); margin-right: 0.3rem; }
+button { font: inherit; padding: 0.35rem 0.8rem; border: 1px solid var(--line); border-radius: 0.4rem; background: var(--card); color: var(--text); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+input { font: inherit; display: block; width: 100%; margin: 0.25rem 0 0.75rem; padding: 0.45rem 0.5rem; border: 1px solid var(--line); border-radius: 0.4rem; background: var(--bg); color: var(--text); }
+iframe { width: 100%; height: calc(100vh - 10rem); border: 1px solid var(--line); border-radius: 0.6rem; background: #fff; }
+.hidden { display: none; }
+.error { color: #b3261e; }
+.muted { color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Hub</h1>
+  <span class="who" id="who"></span>
+  <button id="signout" class="hidden">Sign out</button>
+</header>
+<main>
+  <section id="signin" class="card hidden" style="max-width: 22rem">
+    <h3>Sign in</h3>
+    <p id="signin-error" class="error"></p>
+    <form id="signin-form">
+      <label>Name <input name="name" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <section id="public" class="hidden">
+    <h2>Open without signing in</h2>
+    <div class="grid" id="public-apps"></div>
+    <div class="card" id="public-files"></div>
+  </section>
+
+  <section id="apps" class="hidden">
+    <h2>Applications</h2>
+    <div class="grid" id="app-list"></div>
+  </section>
+
+  <section id="instances" class="hidden">
+    <h2>Your instances</h2>
+    <div class="grid" id="instance-list"></div>
+  </section>
+
+  <section id="view" class="hidden">
+    <h2 id="view-title">Application</h2>
+    <p class="muted"><a href="#" id="view-back">Back to the applications</a></p>
+    <iframe id="frame" title="application"></iframe>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

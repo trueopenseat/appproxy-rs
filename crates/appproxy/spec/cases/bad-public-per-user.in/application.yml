@@ -1,0 +1,5 @@
+proxy:
+  specs:
+    - id: demo
+      container-image: image
+      public: true

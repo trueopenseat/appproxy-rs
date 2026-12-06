@@ -26,20 +26,41 @@ accepting only an `id_token` that is signed by the provider's keys, for this
 client, and not expired. Either way a session is a cookie, `/logout` ends it,
 and the `access` and `access-groups` of an app decide who may use it.
 
-An administrator gets `/admin` and a JSON API under `/api`: every application,
+An administrator gets `/admin` and a JSON API under `/api/v1`: every application,
 every instance, the containers that serve several users, the last events, and
 stopping an instance. `/metrics` serves the engine's Prometheus text, to an
-administrator or, with `server.metrics-public`, to anybody.
+administrator or, with `server.metrics-public`, to anybody. `docs/API.md`
+describes the API, and the server answers with it at `/api/v1/docs`.
+
+A frontend of your own can be the front page: `server.frontend` names a
+directory of static files, which is served at `/ui` without a user, and `/`
+goes there. It signs in through `POST /api/v1/login`, lists what a user may use
+with `GET /api/v1/apps`, and starts an application with
+`POST /api/v1/apps/{id}/start`; the built-in pages stay at `/classic` and
+`/admin`.
 
 An app definition may serve several users from one container (`slots`), keep
 containers started ahead of time (`pre-initialise`), and an instance of its own
 may be paused and started again from its page.
 
+A definition may also serve everybody from containers that are started with
+the server and never released: `mode: single` starts one, and `mode: pool`
+with `replicas: n` starts several, one of which serves each request —
+`load-balancing` says which: `sticky`, `round-robin` (the default) or
+`least-connections`, which counts the requests being forwarded and the
+WebSocket tunnels that are open.
+
+Content can be public. A definition with `public: true` opens without signing
+in, and the files of `server.public-dir` are served at `/public` without
+signing in; the sign-in page lists both. Only a definition whose containers
+serve everybody may be public, so a visitor can never start a container.
+
 The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
 says what it does and what it does not, `spec/cases/` holds one case per
 behaviour, and `rust-anything spec check` builds the app and runs every case.
-The cases are approved, so `spec check` answers "done".
+A new case is approved by the owner of the spec with `rust-anything spec
+approve`; `spec check` answers "done" when every case is approved.
 
 ## Deployment
 
@@ -69,7 +90,9 @@ crates/appproxy
   src/login.rs     the sign-in form and the routes of a sign-in
   src/oidc.rs      signing in through an OpenID Connect provider
   src/http.rs      the small HTTP client the provider is called with
-  src/admin.rs      the administration page, the JSON API and the metrics
+  src/admin.rs      the administration page, the first JSON API and the metrics
+  src/api.rs        the JSON API under /api/v1
+  src/files.rs      the files of a directory: the public files and a frontend
   spec/            SPEC.md, RULES.md and the cases
 ```
 

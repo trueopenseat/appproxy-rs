@@ -1,0 +1,11 @@
+server:
+  public-dir: /srv/public
+  frontend: /srv/hub-ui
+proxy:
+  specs:
+    - id: board
+      display-name: Status board
+      container-image: image
+      mode: pool
+      replicas: 2
+      public: true

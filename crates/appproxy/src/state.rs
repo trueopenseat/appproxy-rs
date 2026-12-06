@@ -2,6 +2,7 @@
 
 use crate::auth::{Accounts, Auth, Open, SessionAuth, User};
 use crate::config::{AccessRule, Backend, Config, Store};
+use crate::files;
 use crate::login::{LoginFlow, PasswordLogin};
 use crate::oidc::OidcLogin;
 use crate::session::Sessions;
@@ -9,11 +10,51 @@ use containerproxy::backend::ContainerBackend;
 use containerproxy::engine::{Engine, EngineConfig, Recovery};
 use containerproxy::events::{EventSinks, Statistics};
 use containerproxy::metrics::RecentEvents;
-use containerproxy::model::ProxySpec;
+use containerproxy::model::{Proxy, ProxySpec};
 use containerproxy::readiness::Readiness;
 use containerproxy::store::{MemoryStore, StateStore};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// One application that opens without signing in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicApp {
+    pub id: String,
+    pub display_name: Option<String>,
+}
+
+/// What a visitor who is not signed in may open: the applications that are
+/// public, and the files of the public directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublicContent {
+    pub apps: Vec<PublicApp>,
+    pub files: Vec<files::Entry>,
+}
+
+/// The directory a setting names, when it exists and is a directory.
+fn directory(configured: &Option<String>) -> Option<Arc<PathBuf>> {
+    let path = trimmed(configured)?;
+    let canonical = std::fs::canonicalize(path).ok()?;
+    canonical.is_dir().then(|| Arc::new(canonical))
+}
+
+/// The directory a setting names, or why it cannot be used.
+fn required_directory(
+    name: &str,
+    configured: &Option<String>,
+) -> Result<Option<Arc<PathBuf>>, String> {
+    let Some(path) = trimmed(configured) else {
+        return Ok(None);
+    };
+    let canonical =
+        std::fs::canonicalize(path).map_err(|error| format!("{name} {path}: {error}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("{name} {path} is not a directory"));
+    }
+    Ok(Some(Arc::new(canonical)))
+}
 
 /// Everything a request handler needs.
 #[derive(Clone)]
@@ -36,6 +77,13 @@ pub struct AppState {
     pub unknown: Arc<Mutex<Vec<String>>>,
     /// Whether the session cookie is only sent over HTTPS.
     pub secure_cookies: bool,
+    /// The applications that open without signing in.
+    pub public: Arc<HashSet<String>>,
+    /// The directory of the files that are served without signing in, at
+    /// /public.
+    pub public_dir: Option<Arc<PathBuf>>,
+    /// The directory of a frontend somebody brings, served at /ui.
+    pub frontend: Option<Arc<PathBuf>>,
 }
 
 impl AppState {
@@ -44,6 +92,10 @@ impl AppState {
     pub fn from_config(config: Arc<Config>) -> Result<Self, String> {
         let backend = build_backend(&config)?;
         let store = build_store(&config)?;
+        // A directory that is named but is not there is a mistake worth
+        // stopping for: nothing would be served from it.
+        required_directory("public-dir", &config.server.public_dir)?;
+        required_directory("frontend", &config.server.frontend)?;
         Ok(Self::with_parts(config, backend, store))
     }
 
@@ -91,7 +143,17 @@ impl AppState {
             statistics.clone(),
             recent.clone(),
         ])));
+        let public: HashSet<String> = config
+            .proxy
+            .specs
+            .iter()
+            .filter(|spec| spec.public)
+            .filter_map(|spec| trimmed(&spec.id).map(str::to_string))
+            .collect();
         Self {
+            public: Arc::new(public),
+            public_dir: directory(&config.server.public_dir),
+            frontend: directory(&config.server.frontend),
             specs: Arc::new(engine_specs(&config)),
             rules: Arc::new(config.access_rules()),
             sessions: Arc::new(Sessions::new(config.session_timeout())),
@@ -126,6 +188,57 @@ impl AppState {
             Some(rule) => self.auth.may_use(user, rule),
             None => false,
         }
+    }
+
+    /// Whether the application opens without signing in.
+    pub fn is_public(&self, spec_id: &str) -> bool {
+        self.public.contains(spec_id)
+    }
+
+    /// How the application starts its containers: `per-user`, `single` or
+    /// `pool`.
+    pub fn mode_name(&self, spec_id: &str) -> &'static str {
+        match self.spec(spec_id) {
+            Some(spec) if !spec.single => "per-user",
+            Some(spec) if spec.replicas.is_some() => "pool",
+            _ => "single",
+        }
+    }
+
+    /// Whether this user, or a visitor who is not signed in, may open the
+    /// instance. An instance of a user belongs to that user; an instance of
+    /// an application whose containers serve everybody is open to everybody
+    /// who may use the application, and to any visitor when it is public.
+    pub fn may_open(&self, user: Option<&User>, proxy: &Proxy) -> bool {
+        let shared = self.engine.is_single(&proxy.id);
+        match user {
+            Some(user) => {
+                user.admin
+                    || (!user.guest && proxy.user_id == user.id)
+                    || (shared
+                        && (self.may_use(user, &proxy.spec_id) || self.is_public(&proxy.spec_id)))
+            }
+            None => shared && self.is_public(&proxy.spec_id),
+        }
+    }
+
+    /// What a visitor who is not signed in may open.
+    pub fn public_content(&self) -> PublicContent {
+        let apps = self
+            .specs
+            .iter()
+            .filter(|spec| self.is_public(&spec.id))
+            .map(|spec| PublicApp {
+                id: spec.id.clone(),
+                display_name: spec.display_name.clone(),
+            })
+            .collect();
+        let files = self
+            .public_dir
+            .as_ref()
+            .map(|root| files::list(root))
+            .unwrap_or_default();
+        PublicContent { apps, files }
     }
 
     /// The apps the user may use.

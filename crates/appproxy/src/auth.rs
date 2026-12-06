@@ -19,6 +19,9 @@ pub struct User {
     pub groups: Vec<String>,
     /// Whether the user may administer the server.
     pub admin: bool,
+    /// A visitor who is not signed in. They may open what is public, and
+    /// nothing that belongs to a user, whatever name they are given.
+    pub guest: bool,
 }
 
 impl User {
@@ -29,7 +32,15 @@ impl User {
             id,
             groups: Vec::new(),
             admin: false,
+            guest: false,
         }
+    }
+
+    /// A visitor who is not signed in.
+    pub fn guest() -> Self {
+        let mut user = Self::new("anonymous");
+        user.guest = true;
+        user
     }
 }
 
@@ -110,6 +121,7 @@ impl Accounts {
                     name: spec.name.trim().to_string(),
                     groups: spec.groups.clone(),
                     admin: spec.admin,
+                    guest: false,
                 },
                 secret: match (&spec.password, &spec.password_sha256) {
                     (Some(password), _) => Secret::Plain(password.clone()),

@@ -3,6 +3,7 @@
 
 use crate::auth::{Accounts, User};
 use crate::pages;
+use crate::state::PublicContent;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -21,8 +22,12 @@ pub enum Outcome {
 
 /// The ways a server lets somebody sign in.
 pub trait LoginFlow: Send + Sync {
-    /// The page that asks for a name and a password, when there is one.
-    fn page(&self, next: &str) -> Option<String>;
+    /// How this flow signs a user in: `password` or `oidc`.
+    fn kind(&self) -> &'static str;
+
+    /// The page that asks for a name and a password, when there is one. It
+    /// also shows what a visitor may open without signing in.
+    fn page(&self, next: &str, public: &PublicContent) -> Option<String>;
 
     /// Check what the sign-in form sent.
     fn submit<'a>(&'a self, form: &'a str) -> BoxFuture<'a, Outcome>;
@@ -47,8 +52,12 @@ impl PasswordLogin {
 }
 
 impl LoginFlow for PasswordLogin {
-    fn page(&self, next: &str) -> Option<String> {
-        Some(pages::login(None, next))
+    fn kind(&self) -> &'static str {
+        "password"
+    }
+
+    fn page(&self, next: &str, public: &PublicContent) -> Option<String> {
+        Some(pages::login(None, next, public))
     }
 
     fn submit<'a>(&'a self, form: &'a str) -> BoxFuture<'a, Outcome> {
@@ -94,7 +103,7 @@ pub fn parse_query(query: &str) -> HashMap<String, String> {
     parse_form(query)
 }
 
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

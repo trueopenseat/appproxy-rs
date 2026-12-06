@@ -1,0 +1,11 @@
+proxy:
+  specs:
+    - id: board
+      container-image: image
+      mode: pool
+      replicas: 3
+      load-balancing: least-connections
+    - id: turn
+      container-image: image
+      mode: pool
+      replicas: 2

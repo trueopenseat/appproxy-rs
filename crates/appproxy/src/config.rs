@@ -7,7 +7,7 @@
 
 use containerproxy::dispatcher::OnePerUser;
 use containerproxy::heartbeat::HeartbeatConfig;
-use containerproxy::model::ProxySpec;
+use containerproxy::model::{LoadBalancing, ProxySpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -115,6 +115,13 @@ pub struct ServerSection {
     /// header is sent, and any page may frame this server.
     #[serde(default)]
     pub frame_ancestors: Option<String>,
+    /// The directory of files that are served without signing in, at /public.
+    #[serde(default)]
+    pub public_dir: Option<String>,
+    /// The directory of a frontend somebody brings. It is served at /ui, and
+    /// / goes there.
+    #[serde(default)]
+    pub frontend: Option<String>,
 }
 
 impl Default for ServerSection {
@@ -125,6 +132,8 @@ impl Default for ServerSection {
             secure_cookies: false,
             metrics_public: false,
             frame_ancestors: None,
+            public_dir: None,
+            frontend: None,
         }
     }
 }
@@ -157,6 +166,10 @@ pub enum Mode {
     /// One container for everybody, started with the server and never
     /// released.
     Single,
+    /// Several containers for everybody, started with the server and never
+    /// released: a request is served by one of them, the way the definition
+    /// says.
+    Pool,
 }
 
 /// Where the server keeps what it knows between restarts.
@@ -382,9 +395,22 @@ pub struct Spec {
     #[serde(default)]
     pub access_groups: Vec<String>,
     /// How many containers this app starts. A single definition serves
-    /// everybody from one container.
+    /// everybody from one container, a pool from several.
     #[serde(default)]
     pub mode: Mode,
+    /// How many containers a pool keeps running. Needed by mode pool, and
+    /// refused without it.
+    #[serde(default)]
+    pub replicas: Option<i64>,
+    /// Which container of a pool serves a request. Only for mode pool; the
+    /// default is round-robin.
+    #[serde(default)]
+    pub load_balancing: Option<LoadBalancing>,
+    /// Whether the application opens without signing in. Only a definition
+    /// whose containers serve everybody may be public, and it may not
+    /// restrict who may use it.
+    #[serde(default)]
+    pub public: bool,
 }
 
 /// Who may use one app.
@@ -409,6 +435,61 @@ impl AccessRule {
                 .iter()
                 .any(|allowed| groups.iter().any(|group| group == allowed))
     }
+}
+
+/// Which container of a pool serves a request, when the definition does not
+/// say: the next one in turn. A definition that is not a pool has one
+/// container, so the choice never comes up.
+fn effective_load_balancing(spec: &Spec) -> LoadBalancing {
+    spec.load_balancing.unwrap_or(match spec.mode {
+        Mode::Pool => LoadBalancing::RoundRobin,
+        Mode::Single | Mode::PerUser => LoadBalancing::Sticky,
+    })
+}
+
+/// The name of a strategy, as the file spells it.
+fn load_balancing_name(how: LoadBalancing) -> &'static str {
+    match how {
+        LoadBalancing::Sticky => "sticky",
+        LoadBalancing::RoundRobin => "round-robin",
+        LoadBalancing::LeastConnections => "least-connections",
+    }
+}
+
+/// What a definition whose containers serve everybody sets that has no
+/// meaning for it. The settings are checked in this order, so that a file
+/// with several of them is refused for the first.
+fn always_on_clash(spec: &Spec) -> Option<&'static str> {
+    if spec.mode == Mode::PerUser {
+        return None;
+    }
+    let messages: [&'static str; 5] = if spec.mode == Mode::Pool {
+        [
+            "mode pool does not take slots",
+            "mode pool does not take pre-initialise",
+            "mode pool does not take max-instances",
+            "mode pool does not take heartbeat-timeout",
+            "mode pool does not take max-lifetime",
+        ]
+    } else {
+        [
+            "mode single does not take slots",
+            "mode single does not take pre-initialise",
+            "mode single does not take max-instances",
+            "mode single does not take heartbeat-timeout",
+            "mode single does not take max-lifetime",
+        ]
+    };
+    let set = [
+        spec.slots.is_some(),
+        spec.pre_initialise.is_some(),
+        spec.max_instances.is_some(),
+        spec.heartbeat_timeout.is_some(),
+        spec.max_lifetime.is_some(),
+    ];
+    set.iter()
+        .position(|present| *present)
+        .map(|index| messages[index])
 }
 
 fn trimmed(value: &Option<String>) -> Option<&str> {
@@ -478,10 +559,28 @@ pub struct SpecSummary {
     pub command: Option<Vec<String>>,
     pub access: Vec<String>,
     pub access_groups: Vec<String>,
-    /// `single` for a definition that serves everybody from one container.
-    /// Left out for one container per user.
+    /// `single` for a definition that serves everybody from one container
+    /// and `pool` for one that serves everybody from several. Left out for
+    /// one container per user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<&'static str>,
+    /// How many containers a pool keeps running. Left out unless the
+    /// definition is a pool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replicas: Option<u32>,
+    /// Which container of a pool serves a request: `sticky`,
+    /// `round-robin` or `least-connections`. Left out unless the
+    /// definition is a pool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_balancing: Option<&'static str>,
+    /// Whether the application opens without signing in. Left out when it
+    /// does not.
+    #[serde(skip_serializing_if = "is_false")]
+    pub public: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Summary {
@@ -547,6 +646,15 @@ impl Summary {
             if let Some(mode) = spec.mode {
                 line.push_str(&format!(" mode={mode}"));
             }
+            if let Some(replicas) = spec.replicas {
+                line.push_str(&format!(" replicas={replicas}"));
+            }
+            if let Some(how) = spec.load_balancing {
+                line.push_str(&format!(" load-balancing={how}"));
+            }
+            if spec.public {
+                line.push_str(" public");
+            }
             lines.push(line);
         }
         lines.push(format!("backend: {}", self.backend));
@@ -576,6 +684,8 @@ const SERVER_KEYS: &[&str] = &[
     "secure-cookies",
     "metrics-public",
     "frame-ancestors",
+    "public-dir",
+    "frontend",
 ];
 const PROXY_KEYS: &[&str] = &[
     "specs",
@@ -633,6 +743,9 @@ const SPEC_KEYS: &[&str] = &[
     "access",
     "access-groups",
     "mode",
+    "replicas",
+    "load-balancing",
+    "public",
 ];
 
 /// The keys of a configuration file that this version does not read, as paths
@@ -845,29 +958,69 @@ impl Config {
             if trimmed(&spec.container_image).is_none() {
                 return Err(ConfigError::NoImage(id.to_string()));
             }
-            if spec.mode == Mode::Single {
-                // One container serves everybody: what counts containers and
-                // when they go has no meaning for it. This is checked before
-                // the rules of those settings, so that the message says what
-                // is really wrong.
-                let clash = if spec.slots.is_some() {
-                    Some("mode single does not take slots")
-                } else if spec.pre_initialise.is_some() {
-                    Some("mode single does not take pre-initialise")
-                } else if spec.max_instances.is_some() {
-                    Some("mode single does not take max-instances")
-                } else if spec.heartbeat_timeout.is_some() {
-                    Some("mode single does not take heartbeat-timeout")
-                } else if spec.max_lifetime.is_some() {
-                    Some("mode single does not take max-lifetime")
-                } else {
-                    None
-                };
-                if let Some(what) = clash {
+            // A definition whose containers serve everybody is always on:
+            // what counts containers and when they go has no meaning for it.
+            // This is checked before the rules of those settings, so that the
+            // message says what is really wrong.
+            if let Some(what) = always_on_clash(spec) {
+                return Err(ConfigError::BadSpec {
+                    id: id.to_string(),
+                    what,
+                });
+            }
+            if spec.public {
+                // A visitor who is not signed in must not be able to start
+                // containers, and must not be able to reach one that belongs
+                // to somebody: only containers that serve everybody are open
+                // to them, and they have nobody to be restricted to.
+                if spec.mode == Mode::PerUser {
                     return Err(ConfigError::BadSpec {
                         id: id.to_string(),
-                        what,
+                        what: "public needs mode single or pool",
                     });
+                }
+                if !spec.access.is_empty() || !spec.access_groups.is_empty() {
+                    return Err(ConfigError::BadSpec {
+                        id: id.to_string(),
+                        what: "public does not take access or access-groups",
+                    });
+                }
+            }
+            match spec.mode {
+                Mode::Pool => match spec.replicas {
+                    None => {
+                        return Err(ConfigError::BadSpec {
+                            id: id.to_string(),
+                            what: "mode pool needs replicas of at least 2",
+                        });
+                    }
+                    Some(replicas) if replicas < 2 => {
+                        return Err(ConfigError::BadSpec {
+                            id: id.to_string(),
+                            what: "replicas must be at least 2",
+                        });
+                    }
+                    Some(replicas) if replicas > MAX_INSTANCES_LIMIT => {
+                        return Err(ConfigError::BadSpec {
+                            id: id.to_string(),
+                            what: "replicas must be at most 4294967295",
+                        });
+                    }
+                    Some(_) => {}
+                },
+                Mode::Single | Mode::PerUser => {
+                    if spec.replicas.is_some() {
+                        return Err(ConfigError::BadSpec {
+                            id: id.to_string(),
+                            what: "replicas needs mode pool",
+                        });
+                    }
+                    if spec.load_balancing.is_some() {
+                        return Err(ConfigError::BadSpec {
+                            id: id.to_string(),
+                            what: "load-balancing needs mode pool",
+                        });
+                    }
                 }
             }
             if let Some(max) = spec.max_instances {
@@ -1020,7 +1173,9 @@ impl Config {
                     pre_initialise: spec
                         .pre_initialise
                         .and_then(|count| u32::try_from(count).ok()),
-                    single: spec.mode == Mode::Single,
+                    single: spec.mode != Mode::PerUser,
+                    replicas: spec.replicas.and_then(|count| u32::try_from(count).ok()),
+                    load_balancing: effective_load_balancing(spec),
                 }
             })
             .collect()
@@ -1072,7 +1227,17 @@ impl Config {
                 command: spec.command,
                 access: definition.access.clone(),
                 access_groups: definition.access_groups.clone(),
-                mode: (definition.mode == Mode::Single).then_some("single"),
+                mode: match definition.mode {
+                    Mode::PerUser => None,
+                    Mode::Single => Some("single"),
+                    Mode::Pool => Some("pool"),
+                },
+                replicas: definition
+                    .replicas
+                    .and_then(|count| u32::try_from(count).ok()),
+                load_balancing: (definition.mode == Mode::Pool)
+                    .then(|| load_balancing_name(effective_load_balancing(definition))),
+                public: definition.public,
             })
             .collect();
         Summary {
@@ -1435,6 +1600,12 @@ proxy:
       pre-initialise: 2
       access: [alice]
       access-groups: [analysts]
+    - id: pool
+      container-image: image
+      mode: pool
+      replicas: 3
+      load-balancing: least-connections
+      public: true
 ";
 
     const ALL_KEYS_WITH_OIDC: &str = "
@@ -1458,7 +1629,7 @@ proxy:
         for text in [ALL_KEYS_WITH_USERS, ALL_KEYS_WITH_OIDC] {
             let (config, unknown) = Config::parse(text).expect("valid");
             assert!(unknown.is_empty(), "{unknown:?}");
-            assert_eq!(config.proxy.specs.len(), 1);
+            assert_eq!(config.proxy.specs.len(), text.matches("- id:").count());
         }
     }
 
@@ -1550,6 +1721,140 @@ proxy:
         assert_eq!(json["specs"][0]["max_instances"], 1);
         assert_eq!(json["specs"][0]["max_lifetime"], serde_json::Value::Null);
         assert_eq!(json["specs"][0]["env"], 0);
+    }
+
+    #[test]
+    fn a_pool_keeps_several_containers_and_hands_them_out_in_turn() {
+        let config = Config::from_yaml(
+            "
+proxy:
+  specs:
+    - id: board
+      container-image: image
+      mode: pool
+      replicas: 3
+",
+        )
+        .expect("valid");
+        let spec = &config.to_engine()[0];
+        assert!(spec.single, "the containers serve everybody");
+        assert_eq!(spec.replicas, Some(3));
+        assert_eq!(
+            spec.load_balancing,
+            LoadBalancing::RoundRobin,
+            "a pool hands out the next container by default"
+        );
+
+        let report = config.report("application.yml");
+        assert!(
+            report.contains(" mode=pool replicas=3 load-balancing=round-robin"),
+            "{report}"
+        );
+        let json = config.report_json("application.yml");
+        assert!(json.contains("\"mode\": \"pool\""), "{json}");
+        assert!(json.contains("\"replicas\": 3"), "{json}");
+    }
+
+    #[test]
+    fn a_pool_may_choose_which_container_serves_a_request() {
+        for (written, expected) in [
+            ("sticky", LoadBalancing::Sticky),
+            ("round-robin", LoadBalancing::RoundRobin),
+            ("least-connections", LoadBalancing::LeastConnections),
+        ] {
+            let config = Config::from_yaml(&format!(
+                "proxy:\n  specs:\n    - id: board\n      container-image: image\n      mode: pool\n      replicas: 2\n      load-balancing: {written}\n"
+            ))
+            .expect("valid");
+            assert_eq!(config.to_engine()[0].load_balancing, expected);
+            assert!(
+                config
+                    .report("application.yml")
+                    .contains(&format!(" load-balancing={written}")),
+                "{written}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pool_needs_replicas_and_takes_nothing_that_counts_containers() {
+        for (extra, message) in [
+            ("", "mode pool needs replicas of at least 2"),
+            ("      replicas: 1\n", "replicas must be at least 2"),
+            (
+                "      replicas: 2\n      slots: 2\n",
+                "mode pool does not take slots",
+            ),
+            (
+                "      replicas: 2\n      max-instances: 2\n",
+                "mode pool does not take max-instances",
+            ),
+        ] {
+            let text = format!(
+                "proxy:\n  specs:\n    - id: board\n      container-image: image\n      mode: pool\n{extra}"
+            );
+            let error = Config::from_yaml(&text).expect_err("refused");
+            assert!(
+                error.to_string().contains(message),
+                "{extra:?} is refused as {message}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn replicas_and_load_balancing_need_a_pool() {
+        for (extra, message) in [
+            ("      replicas: 2\n", "replicas needs mode pool"),
+            (
+                "      load-balancing: sticky\n",
+                "load-balancing needs mode pool",
+            ),
+        ] {
+            let text =
+                format!("proxy:\n  specs:\n    - id: board\n      container-image: image\n{extra}");
+            let error = Config::from_yaml(&text).expect_err("refused");
+            assert!(
+                error.to_string().contains(message),
+                "{extra:?} is refused as {message}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_application_is_one_that_serves_everybody() {
+        let config = Config::from_yaml(
+            "proxy:\n  specs:\n    - id: board\n      container-image: image\n      mode: single\n      public: true\n",
+        )
+        .expect("valid");
+        assert!(config.proxy.specs[0].public);
+        assert!(
+            config.report("application.yml").contains(" public"),
+            "{:?}",
+            config.report("application.yml")
+        );
+        assert!(
+            config
+                .report_json("application.yml")
+                .contains("\"public\": true")
+        );
+
+        for (mode, extra, message) in [
+            ("", "", "public needs mode single or pool"),
+            (
+                "      mode: single\n",
+                "      access: [alice]\n",
+                "public does not take access or access-groups",
+            ),
+        ] {
+            let text = format!(
+                "proxy:\n  specs:\n    - id: board\n      container-image: image\n      public: true\n{mode}{extra}"
+            );
+            let error = Config::from_yaml(&text).expect_err("refused");
+            assert!(
+                error.to_string().contains(message),
+                "{extra:?} is refused as {message}: {error}"
+            );
+        }
     }
 
     #[test]
