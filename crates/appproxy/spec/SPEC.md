@@ -23,7 +23,7 @@ would apply, and serves the applications it lists.
     -   proxy.docker: host, published-host, network
     -   proxy.kubernetes: base-url, namespace, service-domain, token-file,
         ca-file, image-pull-policy, service-account
-    -   server: port, bind-address, secure-cookies
+    -   server: port, bind-address, secure-cookies, metrics-public
 -   Keys that are not listed are ignored.
 
 ## Outputs
@@ -66,6 +66,15 @@ listens on the address the file names. It answers:
 -   GET /login/oidc/callback — what the provider sends the browser back to: the
     code is exchanged, the id_token is checked, and the session starts.
 -   GET /logout — ends the session and clears the cookie.
+-   GET /admin — the applications, the instances, the shared containers and the
+    last events; an administrator only.
+-   POST /admin/instances/<instance-id>/stop — the stop button of that page.
+-   GET /api/apps, /api/instances, /api/instances/<instance-id>, /api/shared,
+    /api/events — the same in JSON; an administrator only.
+-   DELETE /api/instances/<instance-id> and POST
+    /api/instances/<instance-id>/stop — stop an instance; an administrator only.
+-   GET /metrics — the Prometheus text of the engine's gauges and counters; an
+    administrator only, unless server.metrics-public is true.
 
 An instance belongs to the user who started it; another user gets 404. With
 neither users nor an OpenID Connect provider configured, every request is the
@@ -73,7 +82,11 @@ user anonymous and the server says so when it starts.
 
 When users or a provider are configured, a request without a session is sent to
 /login with the page it asked for; the routes an application calls (app_proxy,
-heartbeat, status) are refused with 401 instead. A session is a cookie that
+heartbeat, status), the API and /metrics are refused with 401 instead.
+
+An administrator is a user whose configuration says admin: true, or whose
+id_token carries the claim the configuration names. Anybody else gets 403 from
+the administration page, the API and /metrics. A session is a cookie that
 lasts session-timeout minutes without being used. A client that cannot hold a
 cookie may send the name and the password in a Basic Authorization header.
 
@@ -102,8 +115,9 @@ One line on standard error, error: <what>, nothing on standard output, exit code
 ## Out of scope
 
 Expressions in configuration values (SpEL in ShinyProxy) are not evaluated. The
-administration pages and the deployment artefacts are not implemented in this
-version. Sessions are kept in the memory of one server: a restart signs everybody
+deployment artefacts are not implemented in this version. The stop button of the
+administration page is a plain form: it relies on the session cookie being
+SameSite=Lax, and has no token of its own. Sessions are kept in the memory of one server: a restart signs everybody
 out, and several servers behind one address do not share sessions.
 
 ## Open questions

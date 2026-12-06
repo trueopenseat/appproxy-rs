@@ -2,14 +2,12 @@
 //! in this test: it hands out a code, insists on PKCE and on the client
 //! credentials, and signs an id_token with a key of its own.
 
-use appproxy::config::Config;
-use appproxy::server;
-use appproxy::state::AppState;
+mod common;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use bytes::Bytes;
-use containerproxy::store::MemoryStore;
-use containerproxy_test::TestBackend;
+use common::{cookie_of, get, start as start_with};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -23,8 +21,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 /// A key made for this test alone. It signs nothing outside it.
 const KEY: &str = "-----BEGIN PRIVATE KEY-----
@@ -69,74 +66,6 @@ struct ProviderState {
     state: String,
     nonce: String,
     challenge: String,
-}
-
-struct Answer {
-    status: u16,
-    headers: HashMap<String, String>,
-    body: String,
-}
-
-async fn send(
-    addr: SocketAddr,
-    method: &str,
-    path: &str,
-    headers: &[(&str, &str)],
-    body: Option<&str>,
-) -> Answer {
-    let mut stream = TcpStream::connect(addr).await.expect("connect");
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    if let Some(body) = body {
-        head.push_str(&format!(
-            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n",
-            body.len()
-        ));
-    }
-    head.push_str("\r\n");
-    if let Some(body) = body {
-        head.push_str(body);
-    }
-    stream.write_all(head.as_bytes()).await.expect("write");
-
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await.expect("read");
-    let text = String::from_utf8_lossy(&raw).to_string();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let mut lines = head.lines();
-    let status = lines
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse().ok())
-        .unwrap_or(0);
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((name, value)) = line.split_once(':') {
-            headers.insert(name.trim().to_lowercase(), value.trim().to_string());
-        }
-    }
-    Answer {
-        status,
-        headers,
-        body: body.to_string(),
-    }
-}
-
-async fn get(addr: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Answer {
-    send(addr, "GET", path, headers, None).await
-}
-
-fn cookie_of(answer: &Answer) -> String {
-    answer
-        .headers
-        .get("set-cookie")
-        .expect("a cookie")
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .to_string()
 }
 
 fn answer(status: StatusCode, content_type: &str, body: String) -> Response<Full<Bytes>> {
@@ -347,17 +276,8 @@ proxy:
     )
 }
 
-async fn start(issuer: &str) -> (server::Server, AppState) {
-    let config = Arc::new(Config::from_yaml(&config(issuer)).expect("valid"));
-    let state = AppState::with_parts(
-        config,
-        Arc::new(TestBackend::new()),
-        Arc::new(MemoryStore::new()),
-    );
-    let server = server::serve(state.clone(), "127.0.0.1:0")
-        .await
-        .expect("serve");
-    (server, state)
+async fn start(issuer: &str) -> (appproxy::server::Server, appproxy::state::AppState) {
+    start_with(&config(issuer)).await
 }
 
 /// The path and query of a URL that points at the provider.
@@ -375,15 +295,12 @@ async fn a_trip_through_the_provider_signs_a_user_in() {
     // Nobody is signed in yet.
     let answer = get(addr, "/", &[]).await;
     assert_eq!(answer.status, 302);
-    assert_eq!(
-        answer.headers.get("location").map(String::as_str),
-        Some("/login?next=%2F")
-    );
+    assert_eq!(answer.header("location"), "/login?next=%2F");
 
     // There is no form: the sign-in page sends the browser to the provider.
     let answer = get(addr, "/login?next=%2F", &[]).await;
     assert_eq!(answer.status, 302, "{}", answer.body);
-    let authorize = answer.headers.get("location").expect("a location").clone();
+    let authorize = answer.header("location").to_string();
     assert!(
         authorize.starts_with(&format!("{issuer}/authorize?")),
         "{authorize}"
@@ -396,16 +313,13 @@ async fn a_trip_through_the_provider_signs_a_user_in() {
     // The provider sends the browser back with a code and the state.
     let answer = get(provider, &path_of(&authorize, &issuer), &[]).await;
     assert_eq!(answer.status, 302, "{}", answer.body);
-    let back = answer.headers.get("location").expect("a location").clone();
+    let back = answer.header("location").to_string();
     let query = back.split_once('?').expect("a query").1;
 
     // The callback exchanges the code, checks the token and signs the user in.
     let answer = get(addr, &format!("/login/oidc/callback?{query}"), &[]).await;
     assert_eq!(answer.status, 302, "{}", answer.body);
-    assert_eq!(
-        answer.headers.get("location").map(String::as_str),
-        Some("/")
-    );
+    assert_eq!(answer.header("location"), "/");
     let cookie = cookie_of(&answer);
     assert!(cookie.starts_with("appproxy_session="), "{cookie}");
     assert_eq!(state.sessions.len(), 1);
@@ -472,9 +386,9 @@ async fn a_code_that_is_used_twice_signs_nobody_in_the_second_time() {
     let addr = server.addr;
 
     let answer = get(addr, "/login?next=%2F", &[]).await;
-    let authorize = answer.headers.get("location").expect("a location").clone();
+    let authorize = answer.header("location").to_string();
     let answer = get(provider, &path_of(&authorize, &issuer), &[]).await;
-    let back = answer.headers.get("location").expect("a location").clone();
+    let back = answer.header("location").to_string();
     let query = back.split_once('?').expect("a query").1;
 
     let first = get(addr, &format!("/login/oidc/callback?{query}"), &[]).await;

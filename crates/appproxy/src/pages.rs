@@ -1,7 +1,9 @@
 //! The HTML the server answers with.
 
+use crate::admin;
 use crate::auth::User;
-use containerproxy::model::{Proxy, ProxySpec};
+use containerproxy::events::Event;
+use containerproxy::model::{Proxy, ProxySpec, SharedContainer};
 
 /// Make text safe to put into HTML.
 pub fn escape(text: &str) -> String {
@@ -39,11 +41,13 @@ pub fn index(
         escape(title),
         escape(&user.name)
     );
-    if open {
-        body.push_str("</p>\n");
-    } else {
-        body.push_str(" &middot; <a href=\"/logout\">Sign out</a></p>\n");
+    if !open {
+        body.push_str(" &middot; <a href=\"/logout\">Sign out</a>");
     }
+    if user.admin {
+        body.push_str(" &middot; <a href=\"/admin\">Administration</a>");
+    }
+    body.push_str("</p>\n");
     if specs.is_empty() {
         body.push_str("<p>No applications are available to you.</p>\n");
         return page(title, &body);
@@ -94,6 +98,89 @@ pub fn login(message: Option<&str>, next: &str) -> String {
         escape(next)
     ));
     page("Sign in", &body)
+}
+
+/// The page an administrator sees: every application, every instance, the
+/// containers that serve several users, and what just happened.
+pub fn admin(
+    title: &str,
+    user: &User,
+    specs: &[ProxySpec],
+    instances: &[Proxy],
+    shared: &[SharedContainer],
+    events: &[Event],
+) -> String {
+    let mut body = format!(
+        "<h1>{}</h1>\n<p class=\"small\">Signed in as {} &middot; <a href=\"/\">Applications</a> &middot; <a href=\"/logout\">Sign out</a></p>\n",
+        escape(title),
+        escape(&user.name)
+    );
+
+    body.push_str("<h2>Applications</h2>\n<table>\n<tr><th>Id</th><th>Name</th><th>Image</th><th>Slots</th><th>Instances</th></tr>\n");
+    for spec in specs {
+        let running = instances
+            .iter()
+            .filter(|proxy| proxy.spec_id == spec.id)
+            .count();
+        body.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{running}</td></tr>\n",
+            escape(&spec.id),
+            escape(spec.display_name.as_deref().unwrap_or("-")),
+            escape(&spec.container_image),
+            spec.slots.unwrap_or(1),
+        ));
+    }
+    body.push_str("</table>\n");
+
+    body.push_str("<h2>Instances</h2>\n");
+    if instances.is_empty() {
+        body.push_str("<p>None are running.</p>\n");
+    } else {
+        body.push_str("<table>\n<tr><th>Id</th><th>Application</th><th>User</th><th>Name</th><th>Status</th><th>Shared</th><th></th></tr>\n");
+        for proxy in instances {
+            let id = escape(&proxy.id);
+            body.push_str(&format!(
+                "<tr><td><a href=\"/app_i/{id}\">{id}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><form method=\"post\" action=\"/admin/instances/{id}/stop\"><button type=\"submit\">Stop</button></form></td></tr>\n",
+                escape(&proxy.spec_id),
+                escape(&proxy.user_id),
+                escape(&proxy.instance),
+                escape(&format!("{:?}", proxy.status).to_lowercase()),
+                escape(&admin::describe(proxy, shared)),
+            ));
+        }
+        body.push_str("</table>\n");
+    }
+
+    body.push_str("<h2>Shared containers</h2>\n");
+    if shared.is_empty() {
+        body.push_str("<p>None exist.</p>\n");
+    } else {
+        body.push_str("<table>\n<tr><th>Id</th><th>Application</th><th>Status</th><th>Slots in use</th><th>Slots free</th></tr>\n");
+        for container in shared {
+            body.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                escape(&container.id),
+                escape(&container.spec_id),
+                escape(&format!("{:?}", container.status).to_lowercase()),
+                container.claimed_slots().count(),
+                container.free_slots().count(),
+            ));
+        }
+        body.push_str("</table>\n");
+    }
+
+    body.push_str("<h2>Recent events</h2>\n");
+    if events.is_empty() {
+        body.push_str("<p>Nothing has happened yet.</p>\n");
+    } else {
+        body.push_str("<ul>\n");
+        for event in events.iter().rev().take(50) {
+            let text = serde_json::to_string(event).unwrap_or_else(|_| format!("{event:?}"));
+            body.push_str(&format!("<li><code>{}</code></li>\n", escape(&text)));
+        }
+        body.push_str("</ul>\n");
+    }
+    page(title, &body)
 }
 
 /// The page shown when something is wrong.

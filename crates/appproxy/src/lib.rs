@@ -4,6 +4,7 @@
 //! application per user through the containerproxy engine, and proxies HTTP and
 //! WebSocket traffic into it.
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod http;

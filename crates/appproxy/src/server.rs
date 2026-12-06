@@ -1,6 +1,7 @@
 //! The HTTP server: the pages, the routes into the applications, and the
 //! endpoints an application and a browser use to keep an instance alive.
 
+use crate::admin;
 use crate::auth::User;
 use crate::login::{Outcome, encode, parse_query, safe_next};
 use crate::pages;
@@ -78,13 +79,13 @@ pub async fn serve(state: AppState, addr: &str) -> std::io::Result<Server> {
     })
 }
 
-fn full(body: impl Into<Bytes>) -> ProxyBody {
+pub(crate) fn full(body: impl Into<Bytes>) -> ProxyBody {
     Full::new(body.into())
         .map_err(|never| match never {})
         .boxed()
 }
 
-fn respond(status: StatusCode, content_type: &str, body: String) -> Response<ProxyBody> {
+pub(crate) fn respond(status: StatusCode, content_type: &str, body: String) -> Response<ProxyBody> {
     Response::builder()
         .status(status)
         .header(http::header::CONTENT_TYPE, content_type)
@@ -92,19 +93,19 @@ fn respond(status: StatusCode, content_type: &str, body: String) -> Response<Pro
         .expect("response")
 }
 
-fn text(status: StatusCode, body: &str) -> Response<ProxyBody> {
+pub(crate) fn text(status: StatusCode, body: &str) -> Response<ProxyBody> {
     respond(status, "text/plain; charset=utf-8", body.to_string())
 }
 
-fn html(status: StatusCode, body: String) -> Response<ProxyBody> {
+pub(crate) fn html(status: StatusCode, body: String) -> Response<ProxyBody> {
     respond(status, "text/html; charset=utf-8", body)
 }
 
-fn json(status: StatusCode, body: String) -> Response<ProxyBody> {
+pub(crate) fn json(status: StatusCode, body: String) -> Response<ProxyBody> {
     respond(status, "application/json", body)
 }
 
-fn redirect(location: &str) -> Response<ProxyBody> {
+pub(crate) fn redirect(location: &str) -> Response<ProxyBody> {
     Response::builder()
         .status(StatusCode::FOUND)
         .header(http::header::LOCATION, location)
@@ -152,6 +153,9 @@ async fn handle(
     }
 
     let Some(user) = state.auth.identify(&request) else {
+        if path == "/metrics" && state.config.metrics_public() {
+            return Ok(admin::metrics(&state, &crate::auth::User::new("metrics")));
+        }
         return Ok(unauthenticated(&state, &request, &path, &query));
     };
 
@@ -164,6 +168,12 @@ async fn handle(
         }
         ["heartbeat", proxy_id] => heartbeat(&state, &user, proxy_id),
         ["status", proxy_id] => status(&state, &user, proxy_id).await,
+        ["metrics"] => admin::metrics(&state, &user),
+        ["admin"] => admin::page(&state, &user),
+        ["admin", "instances", proxy_id, "stop"] => {
+            admin::stop_from_page(&state, &user, proxy_id, &request).await
+        }
+        ["api", rest @ ..] => admin::api(&state, &user, rest, &request).await,
         _ => html(
             StatusCode::NOT_FOUND,
             pages::error("Not found", "There is no such page."),
@@ -316,10 +326,14 @@ fn unauthenticated(
     path: &str,
     query: &str,
 ) -> Response<ProxyBody> {
+    // A monitoring system and a script are not browsers: they are told to
+    // sign in rather than sent to a page.
     let browser = request.method() == http::Method::GET
         && !path.starts_with("/app_proxy/")
         && !path.starts_with("/heartbeat/")
-        && !path.starts_with("/status/");
+        && !path.starts_with("/status/")
+        && !path.starts_with("/api/")
+        && path != "/metrics";
     if browser && state.login.is_some() {
         let next = encode(&format!("{path}{query}"));
         return redirect(&format!("/login?next={next}"));

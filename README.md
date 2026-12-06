@@ -24,6 +24,11 @@ accepting only an `id_token` that is signed by the provider's keys, for this
 client, and not expired. Either way a session is a cookie, `/logout` ends it,
 and the `access` and `access-groups` of an app decide who may use it.
 
+An administrator gets `/admin` and a JSON API under `/api`: every application,
+every instance, the containers that serve several users, the last events, and
+stopping an instance. `/metrics` serves the engine's Prometheus text, to an
+administrator or, with `server.metrics-public`, to anybody.
+
 The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
 says what it does and what it does not, `spec/cases/` holds one case per
@@ -45,6 +50,7 @@ crates/appproxy
   src/login.rs     the sign-in form and the routes of a sign-in
   src/oidc.rs      signing in through an OpenID Connect provider
   src/http.rs      the small HTTP client the provider is called with
+  src/admin.rs      the administration page, the JSON API and the metrics
   spec/            SPEC.md, RULES.md and the cases
 ```
 

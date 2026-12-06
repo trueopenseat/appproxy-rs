@@ -106,6 +106,10 @@ pub struct ServerSection {
     /// Whether the session cookie is only sent over HTTPS.
     #[serde(default)]
     pub secure_cookies: bool,
+    /// Whether /metrics may be read without signing in. It shows counts, and
+    /// no names.
+    #[serde(default)]
+    pub metrics_public: bool,
 }
 
 impl Default for ServerSection {
@@ -114,6 +118,7 @@ impl Default for ServerSection {
             port: default_port(),
             bind_address: default_bind_address(),
             secure_cookies: false,
+            metrics_public: false,
         }
     }
 }
@@ -618,6 +623,11 @@ impl Config {
     /// Whether the session cookie is only sent over HTTPS.
     pub fn secure_cookies(&self) -> bool {
         self.server.secure_cookies
+    }
+
+    /// Whether /metrics may be read without signing in.
+    pub fn metrics_public(&self) -> bool {
+        self.server.metrics_public
     }
 
     /// The address the server listens on.
