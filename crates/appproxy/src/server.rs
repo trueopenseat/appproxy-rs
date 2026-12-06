@@ -54,6 +54,9 @@ pub async fn serve(state: AppState, addr: &str) -> std::io::Result<Server> {
     let addr = listener.local_addr()?;
     let (shutdown, mut shutdown_receiver) = oneshot::channel();
     state.engine.spawn_maintenance();
+    // Containers that are started ahead of time, so that the next user of a
+    // shared application does not wait for one.
+    state.engine.pre_initialise(&state.specs);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -168,6 +171,8 @@ async fn handle(
         }
         ["heartbeat", proxy_id] => heartbeat(&state, &user, proxy_id),
         ["status", proxy_id] => status(&state, &user, proxy_id).await,
+        ["pause", proxy_id] => change_run_state(&state, &user, proxy_id, &request, true).await,
+        ["resume", proxy_id] => change_run_state(&state, &user, proxy_id, &request, false).await,
         ["metrics"] => admin::metrics(&state, &user),
         ["admin"] => admin::page(&state, &user),
         ["admin", "instances", proxy_id, "stop"] => {
@@ -244,7 +249,10 @@ fn wrapper(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody>
         .spec(&proxy.spec_id)
         .and_then(|spec| spec.display_name.clone())
         .unwrap_or_else(|| proxy.spec_id.clone());
-    html(StatusCode::OK, pages::wrapper(proxy_id, &name))
+    // An instance in a container that serves several users cannot be
+    // paused, and neither can one of a runtime that has no pause.
+    let can_pause = proxy.shared.is_none() && state.engine.backend().capabilities().pause;
+    html(StatusCode::OK, pages::wrapper(proxy_id, &name, can_pause))
 }
 
 async fn proxy_into(
@@ -315,6 +323,53 @@ async fn status(state: &AppState, user: &User, proxy_id: &str) -> Response<Proxy
             json(StatusCode::OK, format!("{{\"status\":{status}}}"))
         }
         None => json(StatusCode::NOT_FOUND, "{\"status\":\"gone\"}".to_string()),
+    }
+}
+
+/// Pause an instance, or start it again. The owner of the instance, or an
+/// administrator, may do this; an instance in a container that serves several
+/// users cannot be paused, because that would pause everybody in it.
+async fn change_run_state(
+    state: &AppState,
+    user: &User,
+    proxy_id: &str,
+    request: &Request<Incoming>,
+    pause: bool,
+) -> Response<ProxyBody> {
+    let what = if pause { "pause" } else { "resume" };
+    if request.method() != http::Method::POST {
+        return html(
+            StatusCode::METHOD_NOT_ALLOWED,
+            pages::error("Not allowed", "This is done with a POST."),
+        );
+    }
+    if owned(state, user, proxy_id).is_none() {
+        return html(
+            StatusCode::NOT_FOUND,
+            pages::error(
+                "No such instance",
+                "This instance is not yours, or it is gone.",
+            ),
+        );
+    }
+    let result = if pause {
+        state.engine.pause(proxy_id).await
+    } else {
+        state.engine.resume(proxy_id).await
+    };
+    match result {
+        Ok(()) => redirect(&format!("/app_i/{proxy_id}")),
+        Err(error) => html(
+            StatusCode::CONFLICT,
+            pages::error(
+                if pause {
+                    "Cannot pause"
+                } else {
+                    "Cannot resume"
+                },
+                &format!("This instance cannot be {what}d: {error}"),
+            ),
+        ),
     }
 }
 

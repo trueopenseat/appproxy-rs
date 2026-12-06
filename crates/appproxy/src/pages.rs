@@ -3,7 +3,7 @@
 use crate::admin;
 use crate::auth::User;
 use containerproxy::events::Event;
-use containerproxy::model::{Proxy, ProxySpec, SharedContainer};
+use containerproxy::model::{Proxy, ProxySpec, ProxyStatus, SharedContainer};
 
 /// Make text safe to put into HTML.
 pub fn escape(text: &str) -> String {
@@ -59,11 +59,17 @@ pub fn index(
             .iter()
             .find(|proxy| proxy.spec_id == spec.id)
             .map(|proxy| {
-                format!(
-                    "<a href=\"/app_i/{}\">{}</a>",
-                    escape(&proxy.id),
+                let id = escape(&proxy.id);
+                let mut cell = format!(
+                    "<a href=\"/app_i/{id}\">{}</a>",
                     escape(&format!("{:?}", proxy.status).to_lowercase())
-                )
+                );
+                if proxy.status == ProxyStatus::Paused {
+                    cell.push_str(&format!(
+                        " <form method=\"post\" action=\"/resume/{id}\"><button type=\"submit\">Resume</button></form>"
+                    ));
+                }
+                cell
             })
             .unwrap_or_else(|| "-".to_string());
         body.push_str(&format!(
@@ -77,11 +83,20 @@ pub fn index(
 }
 
 /// The page that shows one instance: it waits for the container to answer,
-/// then loads the application into a frame and keeps it alive.
-pub fn wrapper(proxy_id: &str, name: &str) -> String {
+/// then loads the application into a frame and keeps it alive. An instance
+/// that may be paused has a button for it, and one that is paused has a button
+/// to start it again.
+pub fn wrapper(proxy_id: &str, name: &str, can_pause: bool) -> String {
     let id = escape(proxy_id);
+    let pause = if can_pause {
+        format!(
+            "<form id=\"pause\" method=\"post\" action=\"/pause/{id}\" hidden><button type=\"submit\">Pause</button></form>\n"
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "<h1>{}</h1>\n<p class=\"small\" id=\"state\">Starting…</p>\n<iframe id=\"app\" title=\"application\" data-src=\"/app_proxy/{id}/\"></iframe>\n<script>\nconst id = \"{id}\";\nconst state = document.getElementById(\"state\");\nconst frame = document.getElementById(\"app\");\nasync function poll() {{\n  try {{\n    const answer = await fetch(\"/status/\" + id);\n    const status = await answer.json();\n    if (status.status === \"up\") {{\n      state.textContent = \"Running\";\n      frame.src = frame.dataset.src;\n      return;\n    }}\n    if (status.status === \"gone\") {{\n      state.textContent = \"The application is no longer running.\";\n      return;\n    }}\n  }} catch (error) {{}}\n  setTimeout(poll, 500);\n}}\npoll();\nsetInterval(() => fetch(\"/heartbeat/\" + id).catch(() => {{}}), 10000);\n</script>\n",
+        "<h1>{}</h1>\n<p class=\"small\" id=\"state\">Starting…</p>\n{pause}<form id=\"resume\" method=\"post\" action=\"/resume/{id}\" hidden><button type=\"submit\">Resume</button></form>\n<iframe id=\"app\" title=\"application\" data-src=\"/app_proxy/{id}/\"></iframe>\n<script>\nconst id = \"{id}\";\nconst state = document.getElementById(\"state\");\nconst frame = document.getElementById(\"app\");\nconst pauseForm = document.getElementById(\"pause\");\nconst resumeForm = document.getElementById(\"resume\");\nlet loaded = false;\nfunction show(form, visible) {{\n  if (form) {{ form.hidden = !visible; }}\n}}\nasync function poll() {{\n  try {{\n    const answer = await fetch(\"/status/\" + id);\n    const status = await answer.json();\n    if (status.status === \"up\") {{\n      state.textContent = \"Running\";\n      show(pauseForm, true);\n      show(resumeForm, false);\n      if (!loaded) {{ frame.src = frame.dataset.src; loaded = true; }}\n      return;\n    }}\n    if (status.status === \"paused\") {{\n      state.textContent = \"Paused\";\n      show(pauseForm, false);\n      show(resumeForm, true);\n      if (loaded) {{ frame.removeAttribute(\"src\"); loaded = false; }}\n    }}\n    if (status.status === \"gone\") {{\n      state.textContent = \"The application is no longer running.\";\n      return;\n    }}\n  }} catch (error) {{}}\n  setTimeout(poll, 500);\n}}\npoll();\nsetInterval(() => fetch(\"/heartbeat/\" + id).catch(() => {{}}), 10000);\n</script>\n",
         escape(name)
     );
     page(name, &body)

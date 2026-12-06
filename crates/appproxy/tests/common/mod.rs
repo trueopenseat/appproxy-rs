@@ -114,6 +114,20 @@ pub async fn start(config: &str) -> (Server, AppState) {
     (server, state)
 }
 
+/// Start an app for a user and wait until it is up, as the browser would.
+pub async fn open_app(addr: SocketAddr, cookie: &str, spec_id: &str) -> String {
+    let answer = get(addr, &format!("/app/{spec_id}"), &[("cookie", cookie)]).await;
+    assert_eq!(answer.status, 302, "{}", answer.body);
+    let id = answer
+        .header("location")
+        .trim_start_matches("/app_i/")
+        .to_string();
+    let answer = get(addr, &format!("/status/{id}"), &[("cookie", cookie)]).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(answer.body.contains("\"up\""), "{}", answer.body);
+    id
+}
+
 /// The cookie of a user who signed in with a name and a password.
 pub async fn sign_in(addr: SocketAddr, name: &str, password: &str) -> String {
     let answer = send(

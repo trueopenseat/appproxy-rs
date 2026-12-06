@@ -2,8 +2,7 @@
 
 mod common;
 
-use common::{get, send, sign_in, start};
-use std::net::SocketAddr;
+use common::{get, open_app, send, sign_in, start};
 
 const CONFIG: &str = "
 proxy:
@@ -37,20 +36,6 @@ proxy:
     - id: demo
       container-image: image
 ";
-
-/// Start an app for a user and wait until it is up, as the browser would.
-async fn open_app(addr: SocketAddr, cookie: &str, spec_id: &str) -> String {
-    let answer = get(addr, &format!("/app/{spec_id}"), &[("cookie", cookie)]).await;
-    assert_eq!(answer.status, 302, "{}", answer.body);
-    let id = answer
-        .header("location")
-        .trim_start_matches("/app_i/")
-        .to_string();
-    let answer = get(addr, &format!("/status/{id}"), &[("cookie", cookie)]).await;
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    assert!(answer.body.contains("\"up\""), "{}", answer.body);
-    id
-}
 
 #[tokio::test]
 async fn the_api_answers_only_an_administrator() {

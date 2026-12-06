@@ -29,6 +29,10 @@ every instance, the containers that serve several users, the last events, and
 stopping an instance. `/metrics` serves the engine's Prometheus text, to an
 administrator or, with `server.metrics-public`, to anybody.
 
+An app definition may serve several users from one container (`slots`), keep
+containers started ahead of time (`pre-initialise`), and an instance of its own
+may be paused and started again from its page.
+
 The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
 says what it does and what it does not, `spec/cases/` holds one case per

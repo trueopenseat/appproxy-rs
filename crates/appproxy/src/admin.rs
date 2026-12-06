@@ -139,6 +139,10 @@ pub async fn api(
         },
         ["instances", id] if method == http::Method::DELETE => stop(state, id).await,
         ["instances", id, "stop"] if method == http::Method::POST => stop(state, id).await,
+        ["instances", id, "pause"] if method == http::Method::POST => change(state, id, true).await,
+        ["instances", id, "resume"] if method == http::Method::POST => {
+            change(state, id, false).await
+        }
         _ => json(
             StatusCode::NOT_FOUND,
             "{\"error\":\"no such endpoint\"}".to_string(),
@@ -180,6 +184,27 @@ pub async fn stop_from_page(
         Err(error) => html(
             StatusCode::CONFLICT,
             pages::error("Cannot stop", &error.to_string()),
+        ),
+    }
+}
+
+async fn change(state: &AppState, proxy_id: &str, pause: bool) -> Response<ProxyBody> {
+    if state.engine.get(proxy_id).is_none() {
+        return json(StatusCode::NOT_FOUND, NOT_FOUND.to_string());
+    }
+    let result = if pause {
+        state.engine.pause(proxy_id).await
+    } else {
+        state.engine.resume(proxy_id).await
+    };
+    match result {
+        Ok(()) => json(
+            StatusCode::OK,
+            json!({ if pause { "paused" } else { "resumed" }: true }).to_string(),
+        ),
+        Err(error) => json(
+            StatusCode::CONFLICT,
+            json!({ "error": error.to_string() }).to_string(),
         ),
     }
 }

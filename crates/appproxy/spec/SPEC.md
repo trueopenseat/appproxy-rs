@@ -66,6 +66,10 @@ listens on the address the file names. It answers:
 -   GET /login/oidc/callback — what the provider sends the browser back to: the
     code is exchanged, the id_token is checked, and the session starts.
 -   GET /logout — ends the session and clears the cookie.
+-   POST /pause/<instance-id> and POST /resume/<instance-id> — pause an
+    instance and start it again; its owner or an administrator. An instance in
+    a container that serves several users cannot be paused, and neither can one
+    of a runtime without pause: 409, with the reason.
 -   GET /admin — the applications, the instances, the shared containers and the
     last events; an administrator only.
 -   POST /admin/instances/<instance-id>/stop — the stop button of that page.
@@ -83,6 +87,14 @@ user anonymous and the server says so when it starts.
 When users or a provider are configured, a request without a session is sent to
 /login with the page it asked for; the routes an application calls (app_proxy,
 heartbeat, status), the API and /metrics are refused with 401 instead.
+
+A definition with slots greater than 1 serves several users from one
+container: a user who asks for the app is given a free slot, each slot answers
+on its own port, and the container stays while anybody holds a slot or while
+pre-initialise wants it kept warm. A definition with pre-initialise starts that
+many containers when the server starts. Giving a slot back frees it for the next
+user; when the last slot of a container that is not kept warm is given back, the
+container is stopped.
 
 An administrator is a user whose configuration says admin: true, or whose
 id_token carries the claim the configuration names. Anybody else gets 403 from
