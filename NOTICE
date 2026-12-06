@@ -1,0 +1,13 @@
+appproxy-rs
+Copyright 2026 trueseat (https://github.com/trueseat) and contributors
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+This project aims to read the configuration format of ShinyProxy
+(https://github.com/openanalytics/shinyproxy), which is Copyright OpenAnalytics
+and licensed under the Apache License, Version 2.0. No code of that project is
+included.
+
+"ShinyProxy" is a product name of OpenAnalytics and "Shiny" is a trademark of
+Posit Software, PBC. This project is not affiliated with, endorsed by, or a
+product of either.
