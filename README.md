@@ -101,3 +101,10 @@ product of either.
 ## Licence
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
+
+## Publishing
+
+Both crates are prepared for crates.io and nothing is published yet. The engine
+dependency carries a version next to its git source, so the build keeps working
+from git; once the engine crates are on crates.io, publish appproxy and then
+appproxy-operator.

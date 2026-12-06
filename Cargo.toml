@@ -8,7 +8,7 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/trueopenseat/appproxy-rs"
 authors = ["trueseat"]
-publish = false
+publish = true
 
 [workspace.dependencies]
 base64 = "0.22"
