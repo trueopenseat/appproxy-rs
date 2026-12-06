@@ -1,0 +1,13 @@
+apiVersion: v2
+name: appproxy
+description: Serves containerised data applications to signed-in users, one instance per user.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/trueopenseat/appproxy-rs
+sources:
+  - https://github.com/trueopenseat/appproxy-rs
+keywords:
+  - containers
+  - data applications
+  - proxy

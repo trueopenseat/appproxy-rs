@@ -1,0 +1,38 @@
+{{ .Chart.Name }} {{ .Chart.Version }} is installed as {{ .Release.Name }}.
+
+{{- if .Values.ingress.enabled }}
+
+It answers at:
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else if eq .Values.service.type "ClusterIP" }}
+
+It is not reachable from outside the cluster yet. Either enable the ingress:
+
+    helm upgrade {{ .Release.Name }} --set ingress.enabled=true --set ingress.hosts[0].host=apps.example.com
+
+or forward a port to it:
+
+    kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "appproxy.fullname" . }} 8080:{{ .Values.service.port }}
+{{- else }}
+
+It answers at the address of the service {{ include "appproxy.fullname" . }}.
+{{- end }}
+
+{{- if gt (int .Values.replicaCount) 1 }}
+
+Warning: {{ .Values.replicaCount }} replicas are asked for. Sessions live in the memory
+of one server and the store has no lease, so several servers behind one
+address are not coordinated. Keep replicaCount at 1.
+{{- end }}
+
+{{- if and (not .Values.users) (not .Values.oidc) }}
+
+Warning: neither users nor an OpenID Connect provider are configured, so every
+request is the user anonymous. Set users or oidc in values.yaml.
+{{- end }}
+
+Check what the server reads:
+
+    kubectl --namespace {{ .Release.Namespace }} get secret {{ include "appproxy.secretName" . }} -o jsonpath='{.data.application\.yml}' | base64 -d

@@ -127,10 +127,11 @@ One line on standard error, error: <what>, nothing on standard output, exit code
 ## Out of scope
 
 Expressions in configuration values (SpEL in ShinyProxy) are not evaluated. The
-deployment artefacts are not implemented in this version. The stop button of the
-administration page is a plain form: it relies on the session cookie being
-SameSite=Lax, and has no token of its own. Sessions are kept in the memory of one server: a restart signs everybody
-out, and several servers behind one address do not share sessions.
+stop button of the administration page is a plain form: it relies on the session
+cookie being SameSite=Lax, and has no token of its own. Sessions are kept in the
+memory of one server: a restart signs everybody out, and several servers behind
+one address do not share sessions. The deployment artefacts live outside this
+specification, in `deploy/README.md`.
 
 ## Open questions
 

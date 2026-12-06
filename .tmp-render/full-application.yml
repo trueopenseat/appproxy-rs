@@ -1,0 +1,21 @@
+proxy:
+  backend: kubernetes
+  container-wait-time: 20000
+  default-max-instances: 1
+  heartbeat-rate: 10000
+  heartbeat-timeout: 60000
+  specs:
+  - container-image: image
+    container-port: 3838
+    id: demo
+  store: sqlite
+  store-path: /var/lib/appproxy/appproxy.db
+  title: Applications
+  users:
+  - admin: true
+    name: alice
+    password-sha256: 2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b
+server:
+  bind-address: 0.0.0.0
+  port: 8080
+  secure-cookies: true

@@ -1,0 +1,81 @@
+# The operator, watching the namespace it runs in. Apply the CustomResourceDefinition
+# first: kubectl apply -f deploy/crd/appproxy-crd.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: appproxy-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: appproxy-operator
+  namespace: appproxy-system
+---
+# The operator reads the AppProxy resources of its namespace and writes the
+# ConfigMap, the Deployment and the Service of each. It needs no more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: appproxy-operator
+  namespace: appproxy-system
+rules:
+  - apiGroups: ["appproxy.trueopenseat.io"]
+    resources: ["appproxies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["appproxy.trueopenseat.io"]
+    resources: ["appproxies/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: appproxy-operator
+  namespace: appproxy-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: appproxy-operator
+subjects:
+  - kind: ServiceAccount
+    name: appproxy-operator
+    namespace: appproxy-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: appproxy-operator
+  namespace: appproxy-system
+  labels:
+    app.kubernetes.io/name: appproxy-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: appproxy-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: appproxy-operator
+    spec:
+      serviceAccountName: appproxy-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: operator
+          image: ghcr.io/trueopenseat/appproxy:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["appproxy-operator"]
+          args: ["--namespace", "appproxy-system", "--interval", "30"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

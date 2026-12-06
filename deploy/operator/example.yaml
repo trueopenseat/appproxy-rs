@@ -1,0 +1,60 @@
+# One server, described the way the operator reads it. The configuration is
+# checked by the server's own reader before anything is created, so a mistake
+# is reported on the resource instead of by a pod that will not start.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: appproxy-server
+  namespace: appproxy-system
+---
+# The server starts one pod and one service per application instance.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: appproxy-server
+  namespace: appproxy-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: appproxy-server
+  namespace: appproxy-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: appproxy-server
+subjects:
+  - kind: ServiceAccount
+    name: appproxy-server
+    namespace: appproxy-system
+---
+apiVersion: appproxy.trueopenseat.io/v1alpha1
+kind: AppProxy
+metadata:
+  name: apps
+  namespace: appproxy-system
+spec:
+  image: ghcr.io/trueopenseat/appproxy:0.1.0
+  replicas: 1
+  port: 8080
+  serviceType: ClusterIP
+  serviceAccountName: appproxy-server
+  config: |
+    server:
+      secure-cookies: true
+    proxy:
+      title: Applications
+      backend: kubernetes
+      heartbeat-timeout: 60000
+      specs:
+        - id: demo
+          display-name: The demo
+          container-image: openanalytics/shiny-proxy-demo
+          container-port: 3838

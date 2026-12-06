@@ -1,0 +1,136 @@
+# The image that holds appproxyd.
+image:
+  repository: ghcr.io/trueopenseat/appproxy
+  # Empty means the version of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One server. Sessions live in its memory and the store has no lease, so
+# several replicas behind one address are not coordinated.
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: apps.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+rbac:
+  # Needed when the server starts the applications itself, which the
+  # kubernetes backend does: one pod and one service per instance.
+  create: true
+
+# The configuration file of the server, with the keys appproxyd reads.
+# What is secret is kept out of it: see users and oidc below.
+config:
+  server:
+    port: 8080
+    bind-address: 0.0.0.0
+    # Set when the server is reached over HTTPS.
+    secure-cookies: true
+  proxy:
+    title: Applications
+    backend: kubernetes
+    store: memory
+    heartbeat-rate: 10000
+    heartbeat-timeout: 60000
+    container-wait-time: 20000
+    default-max-instances: 1
+    specs: []
+    # - id: demo
+    #   display-name: The demo
+    #   container-image: openanalytics/shiny-proxy-demo
+    #   container-port: 3838
+    #   access-groups: [analysts]
+
+# The users who may sign in, when the server does not use a provider. They are
+# written into the Secret, not into a ConfigMap.
+#   - name: alice
+#     password-sha256: 2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b
+#     groups: [analysts]
+#     admin: true
+users: []
+
+# The OpenID Connect provider, written into the same Secret.
+#   issuer: https://login.example.com
+#   client-id: appproxy
+#   client-secret: ...
+#   redirect-uri: https://apps.example.com/login/oidc/callback
+#   username-claim: preferred_username
+#   groups-claim: groups
+oidc: {}
+
+# A Secret of your own that holds application.yml. When it is set, the chart
+# creates no Secret of its own and uses this one.
+existingSecret: ""
+
+# The SQLite store, when the server should keep what it knows between
+# restarts. A store makes one server restartable; it does not make several
+# servers one.
+persistence:
+  enabled: false
+  mountPath: /var/lib/appproxy
+  size: 1Gi
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 2
+  periodSeconds: 5
+
+resources: {}
+  # limits:
+  #   cpu: 1
+  #   memory: 512Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# For a backend that is not kubernetes, or for a Docker socket.
+extraVolumes: []
+extraVolumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

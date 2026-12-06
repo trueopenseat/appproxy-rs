@@ -40,9 +40,23 @@ behaviour, and `rust-anything spec check` builds the app and runs every case.
 The cases are not approved yet, so `spec check` answers "not done" although all
 of them pass.
 
+## Deployment
+
+`Dockerfile` builds one image with `appproxyd` and `appproxy-operator`.
+`deploy/helm/appproxy` is the Helm chart of the server, and
+`deploy/crd` and `deploy/operator` are the CRD and the manifests of the operator,
+which turns AppProxy resources into running servers. See `deploy/README.md` for
+what was and was not checked.
+
 ## Layout
 
 ```text
+crates/appproxy-operator
+  src/main.rs      the command line
+  src/api.rs       the AppProxy resource, and the objects it stands for
+  src/client.rs    the small Kubernetes client
+  src/reconcile.rs one pass over the resources of a namespace
+
 crates/appproxy
   src/main.rs      the command line
   src/config.rs    the configuration file, and what it makes of it

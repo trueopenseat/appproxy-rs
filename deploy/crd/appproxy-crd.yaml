@@ -1,0 +1,97 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appproxies.appproxy.trueopenseat.io
+spec:
+  group: appproxy.trueopenseat.io
+  scope: Namespaced
+  names:
+    plural: appproxies
+    singular: appproxy
+    kind: AppProxy
+    shortNames:
+      - apx
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Reason
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].reason
+        - name: Image
+          type: string
+          jsonPath: .spec.image
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - image
+                - config
+              properties:
+                image:
+                  type: string
+                  description: The image that holds appproxyd.
+                replicas:
+                  type: integer
+                  default: 1
+                  enum:
+                    - 1
+                  description: >-
+                    One. Sessions live in the memory of one server and the
+                    store has no lease.
+                port:
+                  type: integer
+                  default: 8080
+                serviceType:
+                  type: string
+                  default: ClusterIP
+                  enum:
+                    - ClusterIP
+                    - NodePort
+                    - LoadBalancer
+                config:
+                  type: string
+                  description: The configuration file of the server, as text.
+                envFromSecrets:
+                  type: array
+                  items:
+                    type: string
+                serviceAccountName:
+                  type: string
+                  description: >-
+                    The account the server runs as. It needs the rights to
+                    start the applications.
+                imagePullPolicy:
+                  type: string
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                readyReplicas:
+                  type: integer
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string

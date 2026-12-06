@@ -1,0 +1,175 @@
+---
+# Source: appproxy/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: apps-appproxy
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+---
+# Source: appproxy/templates/secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: apps-appproxy-config
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  application.yml: |
+    proxy:
+      backend: kubernetes
+      container-wait-time: 20000
+      default-max-instances: 1
+      heartbeat-rate: 10000
+      heartbeat-timeout: 60000
+      oidc:
+        issuer: https://login.example.com
+      specs: []
+      store: memory
+      title: Applications
+      users:
+      - admin: true
+        name: alice
+        password-sha256: 2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b
+    server:
+      bind-address: 0.0.0.0
+      port: 8080
+      secure-cookies: true
+---
+# Source: appproxy/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: apps-appproxy
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  # One pod and one service per application instance.
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+# Source: appproxy/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: apps-appproxy
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: apps-appproxy
+subjects:
+  - kind: ServiceAccount
+    name: apps-appproxy
+    namespace: default
+---
+# Source: appproxy/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: apps-appproxy
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+---
+# Source: appproxy/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apps-appproxy
+  labels:
+    helm.sh/chart: appproxy-0.1.0
+    app.kubernetes.io/name: appproxy
+    app.kubernetes.io/instance: apps
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: appproxy
+      app.kubernetes.io/instance: apps
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: appproxy
+        app.kubernetes.io/instance: apps
+    spec:
+      serviceAccountName: apps-appproxy
+      securityContext:
+        fsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: appproxy
+          image: "ghcr.io/trueopenseat/appproxy:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - --config
+            - /etc/appproxy/application.yml
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: config
+              mountPath: /etc/appproxy
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: apps-appproxy-config
