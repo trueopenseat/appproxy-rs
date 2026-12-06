@@ -1,0 +1,6 @@
+proxy:
+  specs:
+    - id: board
+      container-image: image
+      mode: single
+      slots: 2

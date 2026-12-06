@@ -147,6 +147,18 @@ impl Backend {
     }
 }
 
+/// How many containers a definition starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    /// One container per user, released when nobody uses it any more.
+    #[default]
+    PerUser,
+    /// One container for everybody, started with the server and never
+    /// released.
+    Single,
+}
+
 /// Where the server keeps what it knows between restarts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -369,6 +381,10 @@ pub struct Spec {
     /// The groups whose members may use this app. Empty means everybody.
     #[serde(default)]
     pub access_groups: Vec<String>,
+    /// How many containers this app starts. A single definition serves
+    /// everybody from one container.
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 /// Who may use one app.
@@ -462,6 +478,10 @@ pub struct SpecSummary {
     pub command: Option<Vec<String>>,
     pub access: Vec<String>,
     pub access_groups: Vec<String>,
+    /// `single` for a definition that serves everybody from one container.
+    /// Left out for one container per user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<&'static str>,
 }
 
 impl Summary {
@@ -523,6 +543,9 @@ impl Summary {
             }
             if !spec.access_groups.is_empty() {
                 line.push_str(&format!(" access-groups={}", spec.access_groups.join(",")));
+            }
+            if let Some(mode) = spec.mode {
+                line.push_str(&format!(" mode={mode}"));
             }
             lines.push(line);
         }
@@ -609,6 +632,7 @@ const SPEC_KEYS: &[&str] = &[
     "pre-initialise",
     "access",
     "access-groups",
+    "mode",
 ];
 
 /// The keys of a configuration file that this version does not read, as paths
@@ -821,6 +845,31 @@ impl Config {
             if trimmed(&spec.container_image).is_none() {
                 return Err(ConfigError::NoImage(id.to_string()));
             }
+            if spec.mode == Mode::Single {
+                // One container serves everybody: what counts containers and
+                // when they go has no meaning for it. This is checked before
+                // the rules of those settings, so that the message says what
+                // is really wrong.
+                let clash = if spec.slots.is_some() {
+                    Some("mode single does not take slots")
+                } else if spec.pre_initialise.is_some() {
+                    Some("mode single does not take pre-initialise")
+                } else if spec.max_instances.is_some() {
+                    Some("mode single does not take max-instances")
+                } else if spec.heartbeat_timeout.is_some() {
+                    Some("mode single does not take heartbeat-timeout")
+                } else if spec.max_lifetime.is_some() {
+                    Some("mode single does not take max-lifetime")
+                } else {
+                    None
+                };
+                if let Some(what) = clash {
+                    return Err(ConfigError::BadSpec {
+                        id: id.to_string(),
+                        what,
+                    });
+                }
+            }
             if let Some(max) = spec.max_instances {
                 if max < 1 {
                     return Err(ConfigError::BadSpec {
@@ -971,6 +1020,7 @@ impl Config {
                     pre_initialise: spec
                         .pre_initialise
                         .and_then(|count| u32::try_from(count).ok()),
+                    single: spec.mode == Mode::Single,
                 }
             })
             .collect()
@@ -1022,6 +1072,7 @@ impl Config {
                 command: spec.command,
                 access: definition.access.clone(),
                 access_groups: definition.access_groups.clone(),
+                mode: (definition.mode == Mode::Single).then_some("single"),
             })
             .collect();
         Summary {

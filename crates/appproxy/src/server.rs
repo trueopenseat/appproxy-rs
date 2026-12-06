@@ -57,6 +57,8 @@ pub async fn serve(state: AppState, addr: &str) -> std::io::Result<Server> {
     // Containers that are started ahead of time, so that the next user of a
     // shared application does not wait for one.
     state.engine.pre_initialise(&state.specs);
+    // The applications that serve everybody from one container.
+    state.engine.ensure_singles(&state.specs);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -138,10 +140,15 @@ pub(crate) fn redirect(location: &str) -> Response<ProxyBody> {
 }
 
 /// The instance, when it exists and belongs to the user (or the user
-/// administers the server).
+/// administers the server). The one container of a definition that serves
+/// everybody belongs to nobody, and is open to everybody who may use the
+/// application.
 fn owned(state: &AppState, user: &User, proxy_id: &str) -> Option<Proxy> {
     let proxy = state.engine.get(proxy_id)?;
-    (proxy.user_id == user.id || user.admin).then_some(proxy)
+    if proxy.user_id == user.id || user.admin {
+        return Some(proxy);
+    }
+    (state.engine.is_single(proxy_id) && state.may_use(user, &proxy.spec_id)).then_some(proxy)
 }
 
 async fn handle(
@@ -217,7 +224,11 @@ fn index(state: &AppState, user: &User) -> Response<ProxyBody> {
         .engine
         .list()
         .into_iter()
-        .filter(|proxy| proxy.user_id == user.id && proxy.status.is_alive())
+        .filter(|proxy| {
+            proxy.status.is_alive()
+                && (proxy.user_id == user.id
+                    || (state.engine.is_single(&proxy.id) && state.may_use(user, &proxy.spec_id)))
+        })
         .collect();
     html(
         StatusCode::OK,

@@ -158,7 +158,11 @@ pub fn admin(
             body.push_str(&format!(
                 "<tr><td><a href=\"/app_i/{id}\">{id}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><form method=\"post\" action=\"/admin/instances/{id}/stop\"><button type=\"submit\">Stop</button></form></td></tr>\n",
                 escape(&proxy.spec_id),
-                escape(&proxy.user_id),
+                if proxy.user_id.is_empty() {
+                    "everybody".to_string()
+                } else {
+                    escape(&proxy.user_id)
+                },
                 escape(&proxy.instance),
                 escape(&format!("{:?}", proxy.status).to_lowercase()),
                 escape(&admin::describe(proxy, shared)),

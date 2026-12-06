@@ -14,7 +14,7 @@ would apply, and serves the applications it lists.
     -   proxy.specs[]: id, display-name, container-image, max-instances,
         heartbeat-timeout, max-lifetime, container-port, container-env,
         container-labels, volumes, network, command, slots, pre-initialise,
-        access, access-groups
+        access, access-groups, mode
     -   proxy: heartbeat-rate, heartbeat-timeout, container-wait-time,
         default-max-instances, default-proxy-max-lifetime, title, backend,
         store, store-path, users, oidc, session-timeout
@@ -45,7 +45,7 @@ check prints to standard output, one line each:
     config: <path as given>
     settings: heartbeat-rate=<ms>ms heartbeat-timeout=<ms>ms cleanup-interval=<ms>ms idle-cleanup=<on|off> container-wait-time=<ms>ms default-max-instances=<n> default-proxy-max-lifetime=<n>min|unlimited
     specs: <n>
-    spec <id>: image=<image> max-instances=<n> heartbeat-timeout=<ms>ms max-lifetime=<n>min|unlimited display-name=<name|->[ container-port=<n>][ slots=<n>][ pre-initialise=<n>][ env=<n>][ volumes=<n>][ network=<name>][ command=<words>][ access=<names>][ access-groups=<names>]
+    spec <id>: image=<image> max-instances=<n> heartbeat-timeout=<ms>ms max-lifetime=<n>min|unlimited display-name=<name|->[ container-port=<n>][ slots=<n>][ pre-initialise=<n>][ env=<n>][ volumes=<n>][ network=<name>][ command=<words>][ access=<names>][ access-groups=<names>][ mode=single]
     backend: docker|kubernetes
     store: memory|sqlite
     listen: <bind-address>:<port>
@@ -62,7 +62,9 @@ of text, and exits as it does without it. The object holds `config`,
 container_wait_time, default_max_instances, default_proxy_max_lifetime),
 `specs` (one object per definition: id, image, max_instances,
 heartbeat_timeout, max_lifetime, display_name, container_port, slots,
-pre_initialise, env, volumes, network, command, access, access_groups),
+pre_initialise, env, volumes, network, command, access, access_groups,
+and mode, which is `single` for a definition that serves everybody from one
+container and left out otherwise),
 `backend`, `store` and `listen`. Names are the kebab-case keys of the file
 written with underscores; durations are milliseconds, and max_lifetime is
 minutes, or null when it is unlimited. Warnings stay on standard error.
@@ -113,7 +115,9 @@ listens on the address the file names. It answers:
     several users as shared-crashed. A runtime that cannot be reached is not a
     crash, and nothing is released.
 
-An instance belongs to the user who started it; another user gets 404. With
+An instance belongs to the user who started it; another user gets 404. The
+one container of a definition with mode single belongs to nobody, and is open
+to everybody who may use the application. With
 neither users nor an OpenID Connect provider configured, every request is the
 user anonymous and the server says so when it starts.
 
@@ -137,6 +141,15 @@ pre-initialise wants it kept warm. A definition with pre-initialise starts that
 many containers when the server starts. Giving a slot back frees it for the next
 user; when the last slot of a container that is not kept warm is given back, the
 container is stopped.
+
+A definition with mode single serves everybody from one container: the container
+is started when the server starts, every user who may use the application is
+sent to it, a second container is never started, and it is never released for
+being idle or for living too long. When its container is gone it is started
+again; when an administrator stops it, the next user who asks for the
+application starts it again. Pausing it pauses it for everybody. Such a
+definition may not set slots, pre-initialise, max-instances, heartbeat-timeout
+or max-lifetime; a file that does is refused.
 
 An administrator is a user whose configuration says admin: true, or whose
 id_token carries the claim the configuration names. Anybody else gets 403 from

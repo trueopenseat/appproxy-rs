@@ -1,0 +1,8 @@
+proxy:
+  specs:
+    - id: board
+      container-image: image
+      container-port: 8080
+      mode: single
+    - id: demo
+      container-image: image
