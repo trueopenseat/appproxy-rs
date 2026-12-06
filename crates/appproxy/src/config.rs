@@ -30,6 +30,8 @@ pub enum ConfigError {
     BadSpec { id: String, what: &'static str },
     /// One setting of the proxy section is out of range.
     BadSetting(&'static str),
+    /// One user of the configuration cannot sign in.
+    BadUser { name: String, what: &'static str },
 }
 
 impl fmt::Display for ConfigError {
@@ -42,6 +44,7 @@ impl fmt::Display for ConfigError {
             Self::NoImage(id) => write!(f, "spec {id} has no container-image"),
             Self::BadSpec { id, what } => write!(f, "spec {id}: {what}"),
             Self::BadSetting(what) => write!(f, "{what}"),
+            Self::BadUser { name, what } => write!(f, "user {name}: {what}"),
         }
     }
 }
@@ -79,6 +82,10 @@ fn default_bind_address() -> String {
     "0.0.0.0".to_string()
 }
 
+fn default_session_timeout() -> i64 {
+    480
+}
+
 /// The whole file.
 #[derive(Debug, Default, Deserialize)]
 pub struct Config {
@@ -96,6 +103,9 @@ pub struct ServerSection {
     pub port: u16,
     #[serde(default = "default_bind_address")]
     pub bind_address: String,
+    /// Whether the session cookie is only sent over HTTPS.
+    #[serde(default)]
+    pub secure_cookies: bool,
 }
 
 impl Default for ServerSection {
@@ -103,6 +113,7 @@ impl Default for ServerSection {
         Self {
             port: default_port(),
             bind_address: default_bind_address(),
+            secure_cookies: false,
         }
     }
 }
@@ -190,6 +201,9 @@ pub struct ProxySection {
     /// The OpenID Connect provider, when the server uses one.
     #[serde(default)]
     pub oidc: Option<OidcSection>,
+    /// How long a session lasts without being used, in minutes.
+    #[serde(default = "default_session_timeout")]
+    pub session_timeout: i64,
 }
 
 impl Default for ProxySection {
@@ -209,6 +223,7 @@ impl Default for ProxySection {
             store_path: None,
             users: Vec::new(),
             oidc: None,
+            session_timeout: default_session_timeout(),
         }
     }
 }
@@ -259,6 +274,10 @@ pub struct UserSpec {
     /// public internet.
     #[serde(default)]
     pub password: Option<String>,
+    /// The SHA-256 of the password, as 64 hexadecimal characters, for a
+    /// configuration that should not hold the password itself.
+    #[serde(default)]
+    pub password_sha256: Option<String>,
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
@@ -433,6 +452,62 @@ impl Config {
         if proxy.oidc.is_some() && !proxy.users.is_empty() {
             return Err(ConfigError::BadSetting("users and oidc cannot both be set"));
         }
+        if proxy.session_timeout <= 0 {
+            return Err(ConfigError::BadSetting(
+                "session-timeout must be greater than 0",
+            ));
+        }
+        if let Some(oidc) = &proxy.oidc {
+            if oidc.issuer.trim().is_empty() {
+                return Err(ConfigError::BadSetting("oidc needs an issuer"));
+            }
+            if oidc.client_id.trim().is_empty() {
+                return Err(ConfigError::BadSetting("oidc needs a client-id"));
+            }
+            if trimmed(&oidc.redirect_uri).is_none() {
+                return Err(ConfigError::BadSetting("oidc needs a redirect-uri"));
+            }
+        }
+
+        let mut names = HashSet::new();
+        for user in &proxy.users {
+            let name = user.name.trim();
+            if name.is_empty() {
+                return Err(ConfigError::BadUser {
+                    name: String::new(),
+                    what: "a user needs a name",
+                });
+            }
+            if !names.insert(name.to_string()) {
+                return Err(ConfigError::BadUser {
+                    name: name.to_string(),
+                    what: "the name is used twice",
+                });
+            }
+            match (&user.password, &user.password_sha256) {
+                (Some(_), Some(_)) => {
+                    return Err(ConfigError::BadUser {
+                        name: name.to_string(),
+                        what: "password and password-sha256 cannot both be set",
+                    });
+                }
+                (None, None) => {
+                    return Err(ConfigError::BadUser {
+                        name: name.to_string(),
+                        what: "a user needs password or password-sha256",
+                    });
+                }
+                (None, Some(digest)) => {
+                    if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Err(ConfigError::BadUser {
+                            name: name.to_string(),
+                            what: "password-sha256 must be 64 hexadecimal characters",
+                        });
+                    }
+                }
+                (Some(_), None) => {}
+            }
+        }
 
         let mut seen = HashSet::new();
         for (index, spec) in proxy.specs.iter().enumerate() {
@@ -533,6 +608,16 @@ impl Config {
     /// The title of the page that lists the applications.
     pub fn title(&self) -> &str {
         trimmed(&self.proxy.title).unwrap_or("Applications")
+    }
+
+    /// How long a session lasts without being used.
+    pub fn session_timeout(&self) -> Duration {
+        Duration::from_secs(u64::try_from(self.proxy.session_timeout).unwrap_or(0) * 60)
+    }
+
+    /// Whether the session cookie is only sent over HTTPS.
+    pub fn secure_cookies(&self) -> bool {
+        self.server.secure_cookies
     }
 
     /// The address the server listens on.
@@ -878,6 +963,58 @@ proxy:
             error,
             ConfigError::BadSetting("store-path is needed when store is sqlite")
         );
+    }
+
+    #[test]
+    fn a_user_needs_a_name_and_a_password() {
+        let error = Config::from_yaml(
+            "proxy:\n  users:\n    - name: alice\n  specs:\n    - id: demo\n      container-image: image\n",
+        )
+        .expect_err("refused");
+        assert_eq!(
+            error,
+            ConfigError::BadUser {
+                name: "alice".to_string(),
+                what: "a user needs password or password-sha256",
+            }
+        );
+
+        let error =
+            Config::from_yaml("proxy:\n  users:\n    - name: alice\n      password-sha256: nope\n")
+                .expect_err("refused");
+        assert_eq!(
+            error,
+            ConfigError::BadUser {
+                name: "alice".to_string(),
+                what: "password-sha256 must be 64 hexadecimal characters",
+            }
+        );
+    }
+
+    #[test]
+    fn a_provider_needs_an_issuer_a_client_and_a_redirect() {
+        let error = Config::from_yaml("proxy:\n  oidc:\n    issuer: https://login.example.com\n")
+            .expect_err("refused");
+        assert_eq!(error, ConfigError::BadSetting("oidc needs a client-id"));
+
+        let error = Config::from_yaml(
+            "proxy:\n  oidc:\n    issuer: https://login.example.com\n    client-id: app\n",
+        )
+        .expect_err("refused");
+        assert_eq!(error, ConfigError::BadSetting("oidc needs a redirect-uri"));
+    }
+
+    #[test]
+    fn the_session_settings_are_read() {
+        let config =
+            Config::from_yaml("server:\n  secure-cookies: true\nproxy:\n  session-timeout: 30\n")
+                .expect("valid");
+        assert_eq!(config.session_timeout(), Duration::from_secs(30 * 60));
+        assert!(config.secure_cookies());
+
+        let config = Config::from_yaml("proxy: {}\n").expect("valid");
+        assert_eq!(config.session_timeout(), Duration::from_secs(480 * 60));
+        assert!(!config.secure_cookies());
     }
 
     #[test]

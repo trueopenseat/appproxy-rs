@@ -6,8 +6,12 @@
 
 pub mod auth;
 pub mod config;
+pub mod http;
+pub mod login;
+pub mod oidc;
 pub mod pages;
 pub mod server;
+pub mod session;
 pub mod state;
 
 pub use config::{Config, ConfigError};

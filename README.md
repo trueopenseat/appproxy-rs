@@ -15,7 +15,14 @@ backend, the store, the address, and one line per app.
 behind, lists the applications a user may use, starts one instance per user on
 request, and proxies HTTP and WebSocket traffic into it. With neither `users` nor
 `oidc` configured every request is the user `anonymous`, and the server says so
-when it starts; signing in is the next stage.
+when it starts.
+
+Signing in works two ways. `proxy.users` holds names with a password or the
+SHA-256 of one, and a form at `/login` checks them. `proxy.oidc` names an OpenID
+Connect provider, and the server runs the authorization code flow with PKCE,
+accepting only an `id_token` that is signed by the provider's keys, for this
+client, and not expired. Either way a session is a cookie, `/logout` ends it,
+and the `access` and `access-groups` of an app decide who may use it.
 
 The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
@@ -34,6 +41,10 @@ crates/appproxy
   src/server.rs    the routes: the pages, the proxy, the heartbeat, the status
   src/pages.rs     the HTML
   src/auth.rs      who is making a request, and what they may use
+  src/session.rs   the sessions, and the cookie they live in
+  src/login.rs     the sign-in form and the routes of a sign-in
+  src/oidc.rs      signing in through an OpenID Connect provider
+  src/http.rs      the small HTTP client the provider is called with
   spec/            SPEC.md, RULES.md and the cases
 ```
 

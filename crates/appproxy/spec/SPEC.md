@@ -16,11 +16,14 @@ would apply, and serves the applications it lists.
         access, access-groups
     -   proxy: heartbeat-rate, heartbeat-timeout, container-wait-time,
         default-max-instances, default-proxy-max-lifetime, title, backend,
-        store, store-path, users, oidc
+        store, store-path, users, oidc, session-timeout
+    -   proxy.users[]: name, password, password-sha256, groups, admin
+    -   proxy.oidc: issuer, client-id, client-secret, redirect-uri,
+        username-claim, groups-claim, admin-claim, admin-value
     -   proxy.docker: host, published-host, network
     -   proxy.kubernetes: base-url, namespace, service-domain, token-file,
         ca-file, image-pull-policy, service-account
-    -   server: port, bind-address
+    -   server: port, bind-address, secure-cookies
 -   Keys that are not listed are ignored.
 
 ## Outputs
@@ -55,10 +58,33 @@ listens on the address the file names. It answers:
 -   GET /heartbeat/<instance-id> — records that the instance is in use.
 -   GET /status/<instance-id> — waits until the instance is no longer starting,
     then answers {"status":"up"} or another status.
+-   GET /login — the page that asks for a name and a password, or a redirect to
+    the OpenID Connect provider when the server uses one.
+-   POST /login — checks name and password; on success sets the session cookie
+    and redirects to the page that was asked for.
+-   GET /login/oidc — starts signing in with the provider.
+-   GET /login/oidc/callback — what the provider sends the browser back to: the
+    code is exchanged, the id_token is checked, and the session starts.
+-   GET /logout — ends the session and clears the cookie.
 
 An instance belongs to the user who started it; another user gets 404. With
 neither users nor an OpenID Connect provider configured, every request is the
 user anonymous and the server says so when it starts.
+
+When users or a provider are configured, a request without a session is sent to
+/login with the page it asked for; the routes an application calls (app_proxy,
+heartbeat, status) are refused with 401 instead. A session is a cookie that
+lasts session-timeout minutes without being used. A client that cannot hold a
+cookie may send the name and the password in a Basic Authorization header.
+
+With a provider, the server uses the authorization code flow with PKCE: it
+reads the provider's discovery document, sends the browser to the authorization
+endpoint with a state, a nonce and a code challenge, exchanges the code at the
+token endpoint with the client credentials, and accepts an id_token only when
+its signature is one of the provider's RSA keys, its issuer and audience are
+the ones configured, it has not expired, and its nonce is the one this sign-in
+sent. The user name, the groups and the administrator flag come from the claims
+the configuration names.
 
 ## Errors
 
@@ -71,13 +97,14 @@ One line on standard error, error: <what>, nothing on standard output, exit code
 -   spec <id> has no container-image
 -   spec <id>: <what> — one value of a definition is out of range.
 -   <what> — one setting of the proxy section is out of range.
+-   user <name>: <what> — a user of the file cannot sign in.
 
 ## Out of scope
 
-Expressions in configuration values (SpEL in ShinyProxy) are not evaluated. Signing
-in with users or with OpenID Connect, the administration pages and the deployment
-artefacts are not implemented in this version; a configuration that sets users or
-oidc is refused by serve.
+Expressions in configuration values (SpEL in ShinyProxy) are not evaluated. The
+administration pages and the deployment artefacts are not implemented in this
+version. Sessions are kept in the memory of one server: a restart signs everybody
+out, and several servers behind one address do not share sessions.
 
 ## Open questions
 

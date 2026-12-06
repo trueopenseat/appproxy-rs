@@ -2,7 +2,9 @@
 //! endpoints an application and a browser use to keep an instance alive.
 
 use crate::auth::User;
+use crate::login::{Outcome, encode, parse_query, safe_next};
 use crate::pages;
+use crate::session;
 use crate::state::AppState;
 use bytes::Bytes;
 use containerproxy::model::{Proxy, ProxyStatus};
@@ -132,16 +134,26 @@ async fn handle(
         return Ok(text(StatusCode::OK, "ok\n"));
     }
 
-    let Some(user) = state.auth.identify(&request) else {
-        return Ok(text(StatusCode::UNAUTHORIZED, "sign in first\n"));
-    };
-
+    let raw_query = request.uri().query().unwrap_or_default().to_string();
     let segments: Vec<String> = path
         .split('/')
         .filter(|segment| !segment.is_empty())
         .map(str::to_string)
         .collect();
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
+
+    // Signing in and signing out need no user.
+    match parts.as_slice() {
+        ["login"] => return Ok(login(&state, request, &raw_query).await),
+        ["login", "oidc"] => return Ok(begin_oidc(&state, &raw_query).await),
+        ["login", "oidc", "callback"] => return Ok(callback_oidc(&state, &raw_query).await),
+        ["logout"] => return Ok(logout(&state, &request)),
+        _ => {}
+    }
+
+    let Some(user) = state.auth.identify(&request) else {
+        return Ok(unauthenticated(&state, &request, &path, &query));
+    };
 
     let response = match parts.as_slice() {
         [] => index(&state, &user),
@@ -170,7 +182,7 @@ fn index(state: &AppState, user: &User) -> Response<ProxyBody> {
         .collect();
     html(
         StatusCode::OK,
-        pages::index(state.config.title(), user, &specs, &running),
+        pages::index(state.config.title(), user, &specs, &running, state.open),
     )
 }
 
@@ -293,5 +305,138 @@ async fn status(state: &AppState, user: &User, proxy_id: &str) -> Response<Proxy
             json(StatusCode::OK, format!("{{\"status\":{status}}}"))
         }
         None => json(StatusCode::NOT_FOUND, "{\"status\":\"gone\"}".to_string()),
+    }
+}
+
+/// What a request without a user gets: the sign-in page for a browser, and a
+/// plain refusal for the routes an application calls.
+fn unauthenticated(
+    state: &AppState,
+    request: &Request<Incoming>,
+    path: &str,
+    query: &str,
+) -> Response<ProxyBody> {
+    let browser = request.method() == http::Method::GET
+        && !path.starts_with("/app_proxy/")
+        && !path.starts_with("/heartbeat/")
+        && !path.starts_with("/status/");
+    if browser && state.login.is_some() {
+        let next = encode(&format!("{path}{query}"));
+        return redirect(&format!("/login?next={next}"));
+    }
+    text(StatusCode::UNAUTHORIZED, "sign in first\n")
+}
+
+/// The sign-in page, and the answer to what that page sends.
+async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Response<ProxyBody> {
+    let Some(flow) = state.login.clone() else {
+        return redirect("/");
+    };
+    let next = safe_next(parse_query(query).get("next").map(String::as_str));
+    if request.method() != http::Method::POST {
+        if state.auth.identify(&request).is_some() {
+            return redirect(&next);
+        }
+        return match flow.page(&next) {
+            Some(page) => html(StatusCode::OK, page),
+            None => match flow.begin(&next).await {
+                Ok(Some(url)) => redirect(&url),
+                Ok(None) => redirect(&next),
+                Err(message) => html(
+                    StatusCode::BAD_GATEWAY,
+                    pages::error("Cannot sign in", &message),
+                ),
+            },
+        };
+    }
+    let body = match read_body(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    match flow.submit(&body).await {
+        Outcome::SignedIn(user, next) => signed_in(state, user, &next),
+        Outcome::Refused(message) => html(
+            StatusCode::UNAUTHORIZED,
+            pages::login(Some(&message), &next),
+        ),
+    }
+}
+
+/// Where the browser goes to sign in with the provider.
+async fn begin_oidc(state: &AppState, query: &str) -> Response<ProxyBody> {
+    let Some(flow) = state.login.clone() else {
+        return redirect("/");
+    };
+    let next = safe_next(parse_query(query).get("next").map(String::as_str));
+    match flow.begin(&next).await {
+        Ok(Some(url)) => redirect(&url),
+        Ok(None) => redirect(&next),
+        Err(message) => html(
+            StatusCode::BAD_GATEWAY,
+            pages::error("Cannot sign in", &message),
+        ),
+    }
+}
+
+/// What the provider sends the browser back to.
+async fn callback_oidc(state: &AppState, query: &str) -> Response<ProxyBody> {
+    let Some(flow) = state.login.clone() else {
+        return redirect("/");
+    };
+    match flow.callback(query).await {
+        Outcome::SignedIn(user, next) => signed_in(state, user, &next),
+        Outcome::Refused(message) => html(
+            StatusCode::UNAUTHORIZED,
+            pages::error("Cannot sign in", &message),
+        ),
+    }
+}
+
+fn logout(state: &AppState, request: &Request<Incoming>) -> Response<ProxyBody> {
+    if let Some(token) = session::token_from(request) {
+        state.sessions.remove(&token);
+    }
+    let mut response = redirect(if state.login.is_some() { "/login" } else { "/" });
+    set_cookie(
+        &mut response,
+        &session::cleared_cookie(state.secure_cookies),
+    );
+    response
+}
+
+fn signed_in(state: &AppState, user: User, next: &str) -> Response<ProxyBody> {
+    let token = state.sessions.create(user);
+    let mut response = redirect(next);
+    set_cookie(
+        &mut response,
+        &session::cookie(&token, state.sessions.ttl(), state.secure_cookies),
+    );
+    response
+}
+
+fn set_cookie(response: &mut Response<ProxyBody>, cookie: &str) {
+    if let Ok(value) = http::HeaderValue::from_str(cookie) {
+        response
+            .headers_mut()
+            .insert(http::header::SET_COOKIE, value);
+    }
+}
+
+async fn read_body(request: Request<Incoming>) -> Result<String, Response<ProxyBody>> {
+    match request.into_body().collect().await {
+        Ok(collected) => {
+            let bytes = collected.to_bytes();
+            if bytes.len() > 64 * 1024 {
+                return Err(text(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "the sign-in form is too large\n",
+                ));
+            }
+            Ok(String::from_utf8_lossy(&bytes).to_string())
+        }
+        Err(error) => Err(text(
+            StatusCode::BAD_REQUEST,
+            &format!("cannot read the request: {error}\n"),
+        )),
     }
 }

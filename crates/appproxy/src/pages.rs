@@ -21,18 +21,29 @@ pub fn escape(text: &str) -> String {
 
 fn page(title: &str, body: &str) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody {{ font-family: system-ui, sans-serif; margin: 2rem; color: #1c1c1c; }}\nh1 {{ font-size: 1.4rem; }}\ntable {{ border-collapse: collapse; }}\ntd, th {{ text-align: left; padding: 0.4rem 0.8rem; border-bottom: 1px solid #ddd; }}\na {{ color: #1a56db; }}\n#app {{ width: 100%; height: 80vh; border: 1px solid #ddd; }}\n.small {{ color: #555; font-size: 0.9rem; }}\n</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody {{ font-family: system-ui, sans-serif; margin: 2rem; color: #1c1c1c; }}\nh1 {{ font-size: 1.4rem; }}\ntable {{ border-collapse: collapse; }}\ntd, th {{ text-align: left; padding: 0.4rem 0.8rem; border-bottom: 1px solid #ddd; }}\na {{ color: #1a56db; }}\n#app {{ width: 100%; height: 80vh; border: 1px solid #ddd; }}\n.small {{ color: #555; font-size: 0.9rem; }}\n.error {{ color: #b91c1c; }}\ninput {{ padding: 0.3rem; }}\n</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n",
         escape(title)
     )
 }
 
 /// The page that lists the applications.
-pub fn index(title: &str, user: &User, specs: &[&ProxySpec], running: &[Proxy]) -> String {
+pub fn index(
+    title: &str,
+    user: &User,
+    specs: &[&ProxySpec],
+    running: &[Proxy],
+    open: bool,
+) -> String {
     let mut body = format!(
-        "<h1>{}</h1>\n<p class=\"small\">Signed in as {}</p>\n",
+        "<h1>{}</h1>\n<p class=\"small\">Signed in as {}",
         escape(title),
         escape(&user.name)
     );
+    if open {
+        body.push_str("</p>\n");
+    } else {
+        body.push_str(" &middot; <a href=\"/logout\">Sign out</a></p>\n");
+    }
     if specs.is_empty() {
         body.push_str("<p>No applications are available to you.</p>\n");
         return page(title, &body);
@@ -70,6 +81,19 @@ pub fn wrapper(proxy_id: &str, name: &str) -> String {
         escape(name)
     );
     page(name, &body)
+}
+
+/// The page that asks for a name and a password.
+pub fn login(message: Option<&str>, next: &str) -> String {
+    let mut body = String::from("<h1>Sign in</h1>\n");
+    if let Some(message) = message {
+        body.push_str(&format!("<p class=\"error\">{}</p>\n", escape(message)));
+    }
+    body.push_str(&format!(
+        "<form method=\"post\" action=\"/login\">\n<input type=\"hidden\" name=\"next\" value=\"{}\">\n<p><label>Name <input name=\"name\" autocomplete=\"username\" autofocus></label></p>\n<p><label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\"></label></p>\n<p><button type=\"submit\">Sign in</button></p>\n</form>\n",
+        escape(next)
+    ));
+    page("Sign in", &body)
 }
 
 /// The page shown when something is wrong.

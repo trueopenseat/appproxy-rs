@@ -1,7 +1,10 @@
 //! What the server keeps while it runs.
 
-use crate::auth::{Auth, Open, User};
+use crate::auth::{Accounts, Auth, Open, SessionAuth, User};
 use crate::config::{AccessRule, Backend, Config, Store};
+use crate::login::{LoginFlow, PasswordLogin};
+use crate::oidc::OidcLogin;
+use crate::session::Sessions;
 use containerproxy::backend::ContainerBackend;
 use containerproxy::engine::{Engine, EngineConfig, Recovery};
 use containerproxy::events::{EventSinks, Statistics};
@@ -20,10 +23,16 @@ pub struct AppState {
     pub rules: Arc<Vec<AccessRule>>,
     pub engine: Engine,
     pub auth: Arc<dyn Auth>,
+    /// Who is signed in.
+    pub sessions: Arc<Sessions>,
+    /// How a user signs in, when the server asks.
+    pub login: Option<Arc<dyn LoginFlow>>,
     pub statistics: Arc<Statistics>,
     pub recent: Arc<RecentEvents>,
     /// Whether the server asks nobody who they are.
     pub open: bool,
+    /// Whether the session cookie is only sent over HTTPS.
+    pub secure_cookies: bool,
 }
 
 impl AppState {
@@ -32,9 +41,24 @@ impl AppState {
     pub fn from_config(config: Arc<Config>) -> Result<Self, String> {
         let backend = build_backend(&config)?;
         let store = build_store(&config)?;
-        let auth = build_auth(&config)?;
+        Ok(Self::with_parts(config, backend, store))
+    }
+
+    /// Build the state from a configuration and a backend and a store that are
+    /// already made. The way users sign in comes from the configuration.
+    pub fn with_parts(
+        config: Arc<Config>,
+        backend: Arc<dyn ContainerBackend>,
+        store: Arc<dyn StateStore>,
+    ) -> Self {
+        let sessions = Arc::new(Sessions::new(config.session_timeout()));
+        let (auth, login) = build_sign_in(&config, sessions.clone());
         let open = config.proxy.users.is_empty() && config.proxy.oidc.is_none();
-        Ok(Self::new(config, backend, auth, store).with_open(open))
+        let mut state = Self::new(config, backend, auth, store);
+        state.sessions = sessions;
+        state.login = login;
+        state.open = open;
+        state
     }
 
     /// Build the state from parts that are already made.
@@ -67,16 +91,19 @@ impl AppState {
         Self {
             specs: Arc::new(config.to_engine()),
             rules: Arc::new(config.access_rules()),
+            sessions: Arc::new(Sessions::new(config.session_timeout())),
+            secure_cookies: config.secure_cookies(),
             config,
             engine,
             auth,
+            login: None,
             statistics,
             recent,
             open: false,
         }
     }
 
-    fn with_open(mut self, open: bool) -> Self {
+    pub fn with_open(mut self, open: bool) -> Self {
         self.open = open;
         self
     }
@@ -118,14 +145,22 @@ fn trimmed(value: &Option<String>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-fn build_auth(config: &Config) -> Result<Arc<dyn Auth>, String> {
+/// Who a request is, and how a user signs in, from the configuration: the
+/// users of the file, an OpenID Connect provider, or nobody at all.
+fn build_sign_in(
+    config: &Config,
+    sessions: Arc<Sessions>,
+) -> (Arc<dyn Auth>, Option<Arc<dyn LoginFlow>>) {
     if !config.proxy.users.is_empty() {
-        return Err("signing in with users is not implemented in this version".to_string());
+        let accounts: Arc<Accounts> = Arc::new(Accounts::new(&config.proxy.users, sessions));
+        let login: Arc<dyn LoginFlow> = Arc::new(PasswordLogin::new(accounts.clone()));
+        return (accounts, Some(login));
     }
-    if config.proxy.oidc.is_some() {
-        return Err("OpenID Connect is not implemented in this version".to_string());
+    if let Some(oidc) = &config.proxy.oidc {
+        let login: Arc<dyn LoginFlow> = Arc::new(OidcLogin::new(oidc.clone()));
+        return (Arc::new(SessionAuth { sessions }), Some(login));
     }
-    Ok(Arc::new(Open))
+    (Arc::new(Open), None)
 }
 
 fn build_store(config: &Config) -> Result<Arc<dyn StateStore>, String> {
