@@ -143,9 +143,15 @@ pub async fn serve(
             return text(StatusCode::NOT_FOUND, "no such file\n");
         }
         let entries = list(&canonical);
+        // The links of the listing lead to this directory, not to the root.
+        let here = if rest.is_empty() {
+            prefix.to_string()
+        } else {
+            format!("{prefix}{}/", rest.join("/"))
+        };
         return html(
             StatusCode::OK,
-            pages::directory(&canonical, prefix, &entries),
+            pages::directory(&canonical, &here, &entries),
         );
     }
     file_answer(&canonical, metadata.len()).await

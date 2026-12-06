@@ -155,10 +155,16 @@ async fn the_public_files_are_served_without_signing_in() {
     assert_eq!(answer.body, "the handbook\n");
     assert!(answer.header("content-type").starts_with("text/plain"));
 
-    // A directory without an index is listed.
+    // A directory without an index is listed, and its links lead to its own
+    // files: a link that dropped the directory would answer 404.
     let answer = get(addr, "/public/reports/", &[]).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert!(answer.body.contains("q1.txt"), "{}", answer.body);
+    assert!(
+        answer.body.contains("/public/reports/q1.txt"),
+        "the listing links to the file of this directory: {}",
+        answer.body
+    );
 
     let answer = get(addr, "/public/reports/q1.txt", &[]).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
