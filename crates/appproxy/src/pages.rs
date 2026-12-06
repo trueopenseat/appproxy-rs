@@ -28,6 +28,7 @@ const STYLE: &str = "\
 :root { color-scheme: light dark; --bg: #f5f6f8; --card: #ffffff; --line: #dfe3e8; --text: #1b1f24; --muted: #5b6470; --accent: #1a56db; --ok: #0f7b3f; --warn: #9a5b00; --bad: #b3261e; }
 @media (prefers-color-scheme: dark) { :root { --bg: #14171c; --card: #1c2027; --line: #2c333d; --text: #e8eaed; --muted: #9aa3ae; --accent: #7aa7ff; --ok: #5fd08a; --warn: #e0b060; --bad: #ff8a80; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
 header { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--card); }
 header h1 { font-size: 1.15rem; margin: 0; }
