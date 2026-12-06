@@ -1,0 +1,61 @@
+{
+  "schema": "rust-anything/spec-approved@1",
+  "cases": {
+    "bad-id": {
+      "hash": "4673b16f4b890c431fc232d0834e40261e7b1f4a354179dec6998c2f95f0a58d",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "bad-max-instances": {
+      "hash": "f8ecccad9e4916dcc38d94fbb0f5821000cb6f7e283c6930afffbc76531d0cda",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "check-empty": {
+      "hash": "778b5d8f25f5af88f9aa197060849d79876398fcaa572cfce81d70a4843ca961",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "check-json": {
+      "hash": "331df1904849fb15fe118f748f51a787ac8477dc1da7c054f36d3209dab5adb4",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "check-minimal": {
+      "hash": "17bacc7d81c7aa18f911c8d831122657a131d23b16ee5be6606f9f5466f40598",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "check-overrides": {
+      "hash": "43b910bf2c4777d557c5beb287c253812c670ccf09da55e267c8bae1fbe9444c",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "check-unknown-keys": {
+      "hash": "1c12d6d78d381bdaa0116a77a1eb02d6b364c442a7d22d5210592bcb71c54eaf",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "default-config-path": {
+      "hash": "f8f9e9a54689a3b64be6210c703e01fc26b741c15b6d0556798c4279cd85ef8e",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "duplicate-id": {
+      "hash": "bc9f1f9cc7431df4d6703fcbb78a3d77ad434ca6e4a65df3a7451189e8fd6b42",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "invalid-yaml": {
+      "hash": "58a8cb696daf4d2bf8f88c348512f9d83d5d7687d42eed5bb7da9fa817f34bb7",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "missing-file": {
+      "hash": "9bb714277cd0af3d1a484278c530bd6e727d651753608355acf92fc655ac834c",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "no-id": {
+      "hash": "3b765dfd8cfa53c5a74743099bfe6ea4d2215a6a96c8c7cdbd7b56547152f8bc",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "no-image": {
+      "hash": "3d59ce6e528e812cebf6971493a1a4e9f9b26abb6a2ff9463b02aa16d938b4a7",
+      "at": "2026-12-06T13:23:52Z"
+    },
+    "serve-missing-config": {
+      "hash": "2f0f051b4550788f135feef257254ac7dcdb0b35b52af1d42a6a808c0cdca4f5",
+      "at": "2026-12-06T13:23:52Z"
+    }
+  }
+}

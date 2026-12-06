@@ -603,7 +603,7 @@ const SPEC_KEYS: &[&str] = &[
 /// such as \`proxy.specs[0].containerimage\`.
 pub fn unknown_keys(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+    let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
         return out;
     };
     let Some(root) = value.as_mapping() else {
@@ -613,7 +613,7 @@ pub fn unknown_keys(text: &str) -> Vec<String> {
     if let Some(section) = field(root, "server") {
         report_unknown_section(section, "server", SERVER_KEYS, &mut out);
     }
-    let Some(proxy) = field(root, "proxy").and_then(serde_yaml::Value::as_mapping) else {
+    let Some(proxy) = field(root, "proxy").and_then(serde_yaml_ng::Value::as_mapping) else {
         return out;
     };
     report_unknown(proxy, "proxy", PROXY_KEYS, &mut out);
@@ -627,7 +627,7 @@ pub fn unknown_keys(text: &str) -> Vec<String> {
         }
     }
     for (name, known) in [("specs", SPEC_KEYS), ("users", USER_KEYS)] {
-        let items = field(proxy, name).and_then(serde_yaml::Value::as_sequence);
+        let items = field(proxy, name).and_then(serde_yaml_ng::Value::as_sequence);
         for (index, item) in items.into_iter().flatten().enumerate() {
             report_unknown_section(item, &format!("proxy.{name}[{index}]"), known, &mut out);
         }
@@ -635,12 +635,12 @@ pub fn unknown_keys(text: &str) -> Vec<String> {
     out
 }
 
-fn field<'a>(mapping: &'a serde_yaml::Mapping, name: &str) -> Option<&'a serde_yaml::Value> {
-    mapping.get(serde_yaml::Value::String(name.to_string()))
+fn field<'a>(mapping: &'a serde_yaml_ng::Mapping, name: &str) -> Option<&'a serde_yaml_ng::Value> {
+    mapping.get(serde_yaml_ng::Value::String(name.to_string()))
 }
 
 fn report_unknown_section(
-    value: &serde_yaml::Value,
+    value: &serde_yaml_ng::Value,
     path: &str,
     known: &[&str],
     out: &mut Vec<String>,
@@ -651,7 +651,7 @@ fn report_unknown_section(
 }
 
 fn report_unknown(
-    mapping: &serde_yaml::Mapping,
+    mapping: &serde_yaml_ng::Mapping,
     path: &str,
     known: &[&str],
     out: &mut Vec<String>,
@@ -678,8 +678,8 @@ impl Config {
     /// version does not read. A file that is refused has no warnings to
     /// report: there is nothing to warn about in a file that is not used.
     pub fn parse(text: &str) -> Result<(Self, Vec<String>), ConfigError> {
-        let config: Self =
-            serde_yaml::from_str(text).map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        let config: Self = serde_yaml_ng::from_str(text)
+            .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         config.validate()?;
         Ok((config, unknown_keys(text)))
     }

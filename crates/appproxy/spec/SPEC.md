@@ -154,4 +154,5 @@ specification, in `deploy/README.md`.
 
 ## Open questions
 
--   [ ] Is serde_yaml the YAML library to keep? It is deprecated upstream.
+None. The YAML library is serde_yaml_ng, the maintained fork of the
+deprecated serde_yaml, with the same API.

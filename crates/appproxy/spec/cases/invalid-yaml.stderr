@@ -1,0 +1,1 @@
+error: invalid configuration: proxy: invalid type: sequence, expected struct ProxySection at line 1 column 8
