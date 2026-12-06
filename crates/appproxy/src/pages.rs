@@ -123,6 +123,7 @@ pub fn admin(
     specs: &[ProxySpec],
     instances: &[Proxy],
     shared: &[SharedContainer],
+    unknown: &[String],
     events: &[Event],
 ) -> String {
     let mut body = format!(
@@ -179,6 +180,22 @@ pub fn admin(
                 escape(&format!("{:?}", container.status).to_lowercase()),
                 container.claimed_slots().count(),
                 container.free_slots().count(),
+            ));
+        }
+        body.push_str("</table>\n");
+    }
+
+    body.push_str("<h2>Containers of removed definitions</h2>\n");
+    if unknown.is_empty() {
+        body.push_str("<p>None exist.</p>\n");
+    } else {
+        body.push_str(
+            "<p class=\"small\">A previous run started these, and the configuration no longer defines their application. They still run, and nothing else touches them.</p>\n<table>\n<tr><th>Id</th><th></th></tr>\n",
+        );
+        for id in unknown {
+            let id = escape(id);
+            body.push_str(&format!(
+                "<tr><td>{id}</td><td><form method=\"post\" action=\"/admin/unknown/{id}/stop\"><button type=\"submit\">Stop</button></form></td></tr>\n"
             ));
         }
         body.push_str("</table>\n");

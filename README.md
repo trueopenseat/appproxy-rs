@@ -39,8 +39,7 @@ The app is developed spec first with
 [rust-anything](https://github.com/erkamyaman/rust-anything): `spec/SPEC.md`
 says what it does and what it does not, `spec/cases/` holds one case per
 behaviour, and `rust-anything spec check` builds the app and runs every case.
-The cases are not approved yet, so `spec check` answers "not done" although all
-of them pass.
+The cases are approved, so `spec check` answers "done".
 
 ## Deployment
 
@@ -83,9 +82,24 @@ cargo fmt --all --check
 rust-anything spec check crates/appproxy    # builds, runs every case, lints
 ```
 
-The engine is a git dependency on a private repository, so a build needs access
-to it: `CARGO_NET_GIT_FETCH_WITH_CLI=true` with a credential helper, or a token
-in CI. Once `containerproxy` is on crates.io this becomes a version dependency.
+The engine is a git dependency on a public repository, so a build needs
+`CARGO_NET_GIT_FETCH_WITH_CLI=true` and no token. Once `containerproxy` is on
+crates.io this becomes a version dependency.
+
+## Hardening
+
+Three behaviours came out of open ShinyProxy issues:
+
+-   A container whose definition was removed from the file is left alone and
+    reported; an administrator stops it from `/admin` or `/api/unknown`, and it is
+    gone for good.
+-   An instance whose container died is released and counted as `crashed` in
+    `/metrics`. A runtime that cannot be reached is not a crash: nothing is
+    released.
+-   `server.frame-ancestors` sends a `Content-Security-Policy` header that says who
+    may put the pages of this server in a frame, and every container is started
+    with `SHINYPROXY_AUTH_STATUS`, which tells an application whether this server
+    asks its users who they are.
 
 ## Relationship to ShinyProxy
 

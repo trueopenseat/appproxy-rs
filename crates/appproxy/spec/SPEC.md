@@ -24,8 +24,14 @@ would apply, and serves the applications it lists.
     -   proxy.docker: host, published-host, network
     -   proxy.kubernetes: base-url, namespace, service-domain, token-file,
         ca-file, image-pull-policy, service-account
-    -   server: port, bind-address, secure-cookies, metrics-public
+    -   server: port, bind-address, secure-cookies, metrics-public,
+        frame-ancestors
 -   An id may only hold letters, digits, dots, dashes and underscores.
+-   server.frame-ancestors is the value of a Content-Security-Policy
+    frame-ancestors directive, sent with every answer of this server except
+    what it forwards into an application. It may not hold a semicolon or a
+    line break. Without it no header is sent, and any page may frame this
+    server.
 -   Keys that are not listed are ignored, so a file written for a fuller
     server still loads. Each of them is reported on standard error, by check
     and by serve alike, as `warning: unknown key <path>`, where the path is
@@ -94,12 +100,31 @@ listens on the address the file names. It answers:
     /api/events — the same in JSON; an administrator only.
 -   DELETE /api/instances/<instance-id> and POST
     /api/instances/<instance-id>/stop — stop an instance; an administrator only.
+-   GET /api/unknown — the containers a previous run left behind whose
+    definition is not in the file any more; an administrator only.
+-   DELETE /api/unknown/<id> and POST /api/unknown/<id>/stop — stop one of
+    them; an administrator only. 404 when there is no such container, 409 when
+    the runtime refuses.
+-   POST /admin/unknown/<id>/stop — the stop button of the administration page.
 -   GET /metrics — the Prometheus text of the engine's gauges and counters; an
-    administrator only, unless server.metrics-public is true.
+    administrator only, unless server.metrics-public is true. The counters
+    include what crashed: an instance whose container is gone although nobody
+    stopped it is released and counted as crashed, and a container that serves
+    several users as shared-crashed. A runtime that cannot be reached is not a
+    crash, and nothing is released.
 
 An instance belongs to the user who started it; another user gets 404. With
 neither users nor an OpenID Connect provider configured, every request is the
 user anonymous and the server says so when it starts.
+
+Every container is started with SHINYPROXY_AUTH_STATUS, which is enabled when
+the file lists users or a provider and disabled when it does not. A definition
+that sets that variable in container-env keeps its own value.
+
+A container whose definition is not in the file any more is left alone when the
+server recovers, and reported: the engine no longer knows what it is. It keeps
+running until an administrator stops it from /admin or /api/unknown, and serve
+says how many there are when it starts.
 
 When users or a provider are configured, a request without a session is sent to
 /login with the page it asked for; the routes an application calls (app_proxy,
@@ -140,7 +165,7 @@ One line on standard error, error: <what>, nothing on standard output, exit code
 -   spec <id>: <what> — one value of a definition is out of range, for
     example an id that holds a character outside letters, digits, dots,
     dashes and underscores.
--   <what> — one setting of the proxy section is out of range.
+-   <what> — one setting of the proxy or server section is out of range.
 -   user <name>: <what> — a user of the file cannot sign in.
 
 ## Out of scope

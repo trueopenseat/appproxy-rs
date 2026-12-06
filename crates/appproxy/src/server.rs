@@ -66,7 +66,28 @@ pub async fn serve(state: AppState, addr: &str) -> std::io::Result<Server> {
                     let state = state.clone();
                     tokio::spawn(async move {
                         let io = TokioIo::new(stream);
-                        let service = service_fn(move |request| handle(state.clone(), request));
+                        let service = service_fn(move |request| {
+                            let state = state.clone();
+                            async move {
+                                let path = request.uri().path().to_string();
+                                let mut response = handle(state.clone(), request).await?;
+                                // The pages of this server may be framed only
+                                // by what the configuration allows; what an
+                                // application answers is its own business.
+                                if !path.starts_with("/app_proxy/")
+                                    && let Some(allowed) = state.config.frame_ancestors()
+                                    && let Ok(value) = http::HeaderValue::from_str(&format!(
+                                        "frame-ancestors {allowed}"
+                                    ))
+                                {
+                                    response.headers_mut().insert(
+                                        http::header::CONTENT_SECURITY_POLICY,
+                                        value,
+                                    );
+                                }
+                                Ok::<_, Infallible>(response)
+                            }
+                        });
                         let _ = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, service)
                             .with_upgrades()
@@ -177,6 +198,9 @@ async fn handle(
         ["admin"] => admin::page(&state, &user),
         ["admin", "instances", proxy_id, "stop"] => {
             admin::stop_from_page(&state, &user, proxy_id, &request).await
+        }
+        ["admin", "unknown", id, "stop"] => {
+            admin::stop_unknown_from_page(&state, &user, id, &request).await
         }
         ["api", rest @ ..] => admin::api(&state, &user, rest, &request).await,
         _ => html(

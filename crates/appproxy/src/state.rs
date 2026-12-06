@@ -12,7 +12,7 @@ use containerproxy::metrics::RecentEvents;
 use containerproxy::model::ProxySpec;
 use containerproxy::readiness::Readiness;
 use containerproxy::store::{MemoryStore, StateStore};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Everything a request handler needs.
@@ -31,6 +31,9 @@ pub struct AppState {
     pub recent: Arc<RecentEvents>,
     /// Whether the server asks nobody who they are.
     pub open: bool,
+    /// The containers a previous run left behind whose definition is not in
+    /// the configuration any more.
+    pub unknown: Arc<Mutex<Vec<String>>>,
     /// Whether the session cookie is only sent over HTTPS.
     pub secure_cookies: bool,
 }
@@ -89,7 +92,7 @@ impl AppState {
             recent.clone(),
         ])));
         Self {
-            specs: Arc::new(config.to_engine()),
+            specs: Arc::new(engine_specs(&config)),
             rules: Arc::new(config.access_rules()),
             sessions: Arc::new(Sessions::new(config.session_timeout())),
             secure_cookies: config.secure_cookies(),
@@ -100,6 +103,7 @@ impl AppState {
             statistics,
             recent,
             open: false,
+            unknown: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -134,8 +138,54 @@ impl AppState {
 
     /// Take up again what a previous run of the server left behind.
     pub async fn recover(&self) -> Recovery {
-        self.engine.recover(&self.specs).await
+        let report = self.engine.recover(&self.specs).await;
+        self.set_unknown(report.unknown.clone());
+        report
     }
+
+    /// The containers a previous run left behind whose definition is not in
+    /// the configuration any more. They are still running: the engine no
+    /// longer knows what they are, so an administrator stops them.
+    pub fn unknown(&self) -> Vec<String> {
+        self.lock_unknown().clone()
+    }
+
+    /// Forget one, once it is stopped.
+    pub fn forget_unknown(&self, id: &str) {
+        self.lock_unknown().retain(|known| known != id);
+    }
+
+    fn set_unknown(&self, ids: Vec<String>) {
+        *self.lock_unknown() = ids;
+    }
+
+    fn lock_unknown(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.unknown
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// The app definitions as the engine starts them: what the file says, plus
+/// the one variable that tells an application whether this server asks its
+/// users who they are. A definition that sets that variable itself keeps its
+/// own value.
+fn engine_specs(config: &Config) -> Vec<ProxySpec> {
+    let status = if config.proxy.users.is_empty() && config.proxy.oidc.is_none() {
+        "disabled"
+    } else {
+        "enabled"
+    };
+    config
+        .to_engine()
+        .into_iter()
+        .map(|mut spec| {
+            spec.env
+                .entry("SHINYPROXY_AUTH_STATUS".to_string())
+                .or_insert_with(|| status.to_string());
+            spec
+        })
+        .collect()
 }
 
 fn trimmed(value: &Option<String>) -> Option<&str> {

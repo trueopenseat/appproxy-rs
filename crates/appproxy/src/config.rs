@@ -110,6 +110,11 @@ pub struct ServerSection {
     /// no names.
     #[serde(default)]
     pub metrics_public: bool,
+    /// Who may put the pages of this server in a frame, as the value of a
+    /// Content-Security-Policy frame-ancestors directive. Without it no
+    /// header is sent, and any page may frame this server.
+    #[serde(default)]
+    pub frame_ancestors: Option<String>,
 }
 
 impl Default for ServerSection {
@@ -119,6 +124,7 @@ impl Default for ServerSection {
             bind_address: default_bind_address(),
             secure_cookies: false,
             metrics_public: false,
+            frame_ancestors: None,
         }
     }
 }
@@ -541,7 +547,13 @@ impl Summary {
 /// misspelling does not pass unnoticed. Add a key here when one is added to
 /// the struct beside it.
 const TOP_KEYS: &[&str] = &["server", "proxy"];
-const SERVER_KEYS: &[&str] = &["port", "bind-address", "secure-cookies", "metrics-public"];
+const SERVER_KEYS: &[&str] = &[
+    "port",
+    "bind-address",
+    "secure-cookies",
+    "metrics-public",
+    "frame-ancestors",
+];
 const PROXY_KEYS: &[&str] = &[
     "specs",
     "heartbeat-rate",
@@ -685,6 +697,15 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
+        // One directive only: a semicolon or a line break would let the value
+        // carry a second one.
+        if let Some(value) = &self.server.frame_ancestors
+            && (value.contains(';') || value.contains('\n') || value.contains('\r'))
+        {
+            return Err(ConfigError::BadSetting(
+                "frame-ancestors must not hold a semicolon or a line break",
+            ));
+        }
         let proxy = &self.proxy;
         if proxy.heartbeat_rate <= 0 {
             return Err(ConfigError::BadSetting(
@@ -903,6 +924,11 @@ impl Config {
     /// Whether /metrics may be read without signing in.
     pub fn metrics_public(&self) -> bool {
         self.server.metrics_public
+    }
+
+    /// Who may put the pages of this server in a frame.
+    pub fn frame_ancestors(&self) -> Option<&str> {
+        trimmed(&self.server.frame_ancestors)
     }
 
     /// The address the server listens on.
@@ -1310,6 +1336,7 @@ server:
   bind-address: 127.0.0.1
   secure-cookies: true
   metrics-public: true
+  frame-ancestors: https://example.com
 proxy:
   heartbeat-rate: 5000
   heartbeat-timeout: 30000
@@ -1472,5 +1499,27 @@ proxy:
         assert_eq!(json["specs"][0]["max_instances"], 1);
         assert_eq!(json["specs"][0]["max_lifetime"], serde_json::Value::Null);
         assert_eq!(json["specs"][0]["env"], 0);
+    }
+
+    #[test]
+    fn frame_ancestors_is_one_directive_or_nothing() {
+        let config =
+            Config::from_yaml("server:\n  frame-ancestors: \"'self' https://example.com\"\n")
+                .expect("valid");
+        assert_eq!(config.frame_ancestors(), Some("'self' https://example.com"));
+
+        let config = Config::from_yaml("server:\n  frame-ancestors: \"  \"\n").expect("valid");
+        assert_eq!(config.frame_ancestors(), None, "blank sends no header");
+
+        for value in ["'self'; script-src 'none'", "'self'\\nX: y"] {
+            let error = Config::from_yaml(&format!("server:\n  frame-ancestors: \"{value}\"\n"))
+                .expect_err("refused");
+            assert_eq!(
+                error,
+                ConfigError::BadSetting(
+                    "frame-ancestors must not hold a semicolon or a line break"
+                )
+            );
+        }
     }
 }

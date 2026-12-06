@@ -210,7 +210,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 [[package]]
 name = "containerproxy"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#d694cef3a23ce5340b32b61c770d4d01bf5b0451"
+source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#e5e1762991db7024d181bb1447600de167264037"
 dependencies = [
  "bytes",
  "futures-util",
@@ -228,7 +228,7 @@ dependencies = [
 [[package]]
 name = "containerproxy-docker"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#d694cef3a23ce5340b32b61c770d4d01bf5b0451"
+source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#e5e1762991db7024d181bb1447600de167264037"
 dependencies = [
  "bytes",
  "containerproxy",
@@ -245,7 +245,7 @@ dependencies = [
 [[package]]
 name = "containerproxy-kubernetes"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#d694cef3a23ce5340b32b61c770d4d01bf5b0451"
+source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#e5e1762991db7024d181bb1447600de167264037"
 dependencies = [
  "bytes",
  "containerproxy",
@@ -264,7 +264,7 @@ dependencies = [
 [[package]]
 name = "containerproxy-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#d694cef3a23ce5340b32b61c770d4d01bf5b0451"
+source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#e5e1762991db7024d181bb1447600de167264037"
 dependencies = [
  "containerproxy",
  "rusqlite",
@@ -275,7 +275,7 @@ dependencies = [
 [[package]]
 name = "containerproxy-test"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#d694cef3a23ce5340b32b61c770d4d01bf5b0451"
+source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#e5e1762991db7024d181bb1447600de167264037"
 dependencies = [
  "base64",
  "bytes",

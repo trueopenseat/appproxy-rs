@@ -3,6 +3,7 @@
 mod common;
 
 use common::{get, open_app, send, sign_in, start};
+use containerproxy::model::{Proxy, ProxyStatus};
 
 const CONFIG: &str = "
 proxy:
@@ -265,4 +266,75 @@ async fn the_metrics_may_be_opened_to_a_monitoring_system() {
     // The text holds counts and no names.
     assert!(!answer.body.contains("alice"), "{}", answer.body);
     server.stop();
+}
+
+#[tokio::test]
+async fn a_container_of_a_removed_definition_can_be_listed_and_stopped() {
+    let (server, state) = start(CONFIG).await;
+    let addr = server.addr;
+    let alice = sign_in(addr, "alice", "secret").await;
+    let bob = sign_in(addr, "bob", "secret").await;
+
+    // A previous run left an instance of a definition that is gone.
+    state
+        .engine
+        .store()
+        .save(&Proxy {
+            id: "orphan".to_string(),
+            spec_id: "gone".to_string(),
+            user_id: "alice".to_string(),
+            instance: "default".to_string(),
+            status: ProxyStatus::Up,
+            containers: Vec::new(),
+            shared: None,
+        })
+        .expect("saved");
+    let report = state.recover().await;
+    assert_eq!(report.unknown, vec!["orphan".to_string()]);
+
+    let answer = get(addr, "/api/unknown", &[("cookie", &bob)]).await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+
+    let answer = get(addr, "/api/unknown", &[("cookie", &alice)]).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.body, "[\"orphan\"]");
+
+    let answer = get(addr, "/admin", &[("cookie", &alice)]).await;
+    assert!(
+        answer.body.contains("/admin/unknown/orphan/stop"),
+        "{}",
+        answer.body
+    );
+
+    let answer = send(
+        addr,
+        "POST",
+        "/api/unknown/orphan/stop",
+        &[("cookie", &alice)],
+        None,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+
+    let answer = get(addr, "/api/unknown", &[("cookie", &alice)]).await;
+    assert_eq!(answer.body, "[]");
+
+    let answer = send(
+        addr,
+        "POST",
+        "/api/unknown/orphan/stop",
+        &[("cookie", &alice)],
+        None,
+    )
+    .await;
+    assert_eq!(answer.status, 404, "{}", answer.body);
+}
+
+#[tokio::test]
+async fn the_metrics_count_what_crashed() {
+    let (server, _state) = start(CONFIG).await;
+    let alice = sign_in(server.addr, "alice", "secret").await;
+    let answer = get(server.addr, "/metrics", &[("cookie", &alice)]).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(answer.body.contains("crashed"), "{}", answer.body);
 }

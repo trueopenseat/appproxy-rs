@@ -113,6 +113,12 @@ async fn run(path: &Path) -> Result<(), String> {
         report.gone.len(),
         report.unknown.len()
     );
+    if !report.unknown.is_empty() {
+        println!(
+            "{} containers belong to definitions that are gone; an administrator stops them from /admin or /api/unknown",
+            report.unknown.len()
+        );
+    }
     let listen = config.listen();
     let mut server = serve(state.clone(), &listen)
         .await

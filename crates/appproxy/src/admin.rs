@@ -5,6 +5,7 @@ use crate::auth::User;
 use crate::pages;
 use crate::server::{full, html, json, redirect, text};
 use crate::state::AppState;
+use containerproxy::error::Error;
 use containerproxy::metrics;
 use containerproxy::model::{Proxy, SharedContainer};
 use containerproxy::proxy::ProxyBody;
@@ -67,6 +68,10 @@ fn events(state: &AppState) -> String {
     json_string(&state.recent.events())
 }
 
+fn unknown(state: &AppState) -> String {
+    json_string(&state.unknown())
+}
+
 fn json_string<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|error| {
         json!({ "error": format!("cannot write the answer: {error}") }).to_string()
@@ -84,6 +89,7 @@ pub fn page(state: &AppState, user: &User) -> Response<ProxyBody> {
     let instances = state.engine.list();
     let shared = state.engine.shared();
     let events = state.recent.events();
+    let unknown = state.unknown();
     html(
         StatusCode::OK,
         pages::admin(
@@ -92,6 +98,7 @@ pub fn page(state: &AppState, user: &User) -> Response<ProxyBody> {
             &state.specs,
             &instances,
             &shared,
+            &unknown,
             &events,
         ),
     )
@@ -133,6 +140,9 @@ pub async fn api(
         ["instances"] if read => json(StatusCode::OK, instances(state)),
         ["shared"] if read => json(StatusCode::OK, shared(state)),
         ["events"] if read => json(StatusCode::OK, events(state)),
+        ["unknown"] if read => json(StatusCode::OK, unknown(state)),
+        ["unknown", id] if method == http::Method::DELETE => stop_unknown(state, id).await,
+        ["unknown", id, "stop"] if method == http::Method::POST => stop_unknown(state, id).await,
         ["instances", id] if read => match state.engine.get(id) {
             Some(proxy) => json(StatusCode::OK, json_string(&proxy)),
             None => json(StatusCode::NOT_FOUND, NOT_FOUND.to_string()),
@@ -222,6 +232,55 @@ async fn stop(state: &AppState, proxy_id: &str) -> Response<ProxyBody> {
         Err(error) => json(
             StatusCode::CONFLICT,
             json!({ "error": error.to_string() }).to_string(),
+        ),
+    }
+}
+
+/// Stop a container a previous run left behind whose definition is gone.
+async fn stop_unknown(state: &AppState, id: &str) -> Response<ProxyBody> {
+    match state.engine.stop_unknown(id).await {
+        Ok(()) => {
+            state.forget_unknown(id);
+            json(StatusCode::OK, "{\"stopped\":true}".to_string())
+        }
+        Err(Error::UnknownProxy(_)) => json(
+            StatusCode::NOT_FOUND,
+            "{\"error\":\"no such container\"}".to_string(),
+        ),
+        Err(error) => json(
+            StatusCode::CONFLICT,
+            json!({ "error": error.to_string() }).to_string(),
+        ),
+    }
+}
+
+/// The stop button of the administration page, for such a container.
+pub async fn stop_unknown_from_page(
+    state: &AppState,
+    user: &User,
+    id: &str,
+    request: &Request<Incoming>,
+) -> Response<ProxyBody> {
+    if !user.admin {
+        return html(
+            StatusCode::FORBIDDEN,
+            pages::error("Not allowed", "Only an administrator may stop a container."),
+        );
+    }
+    if request.method() != http::Method::POST {
+        return html(
+            StatusCode::METHOD_NOT_ALLOWED,
+            pages::error("Not allowed", "Stopping a container is a POST."),
+        );
+    }
+    match state.engine.stop_unknown(id).await {
+        Ok(()) => {
+            state.forget_unknown(id);
+            redirect("/admin")
+        }
+        Err(error) => html(
+            StatusCode::CONFLICT,
+            pages::error("Cannot stop", &error.to_string()),
         ),
     }
 }
