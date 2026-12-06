@@ -1,0 +1,19 @@
+# Stages
+
+The server grows in stages, on top of the engine's.
+
+| Stage | Adds | Verified by |
+| --- | --- | --- |
+| A1 | Configuration: the `proxy` section of a ShinyProxy-style `application.yml`, and `appproxyd check` | the cases in `crates/appproxy/spec/cases` |
+| A2 | Serving: `/app`, `/app_i`, `/app_proxy`, `/heartbeat`, the status long poll, the wrapper page | tests with the engine's in-process backend |
+| A3 | Sign-in: users from the configuration, then OpenID Connect; sessions; per-app access rules | tests with a test provider |
+| A4 | Administration: the API and pages to list apps and instances, stop instances, read events | tests |
+| A5 | Sharing: slots, pre-initialisation, pause and resume | tests with the in-process backend |
+| A6 | Deployment: container image, Helm chart, the Kubernetes operator | build and manifest checks; no cluster in CI |
+
+## Status
+
+| Stage | State |
+| --- | --- |
+| A1 | Done: twelve cases pass, none approved |
+| A2 to A6 | In progress |
