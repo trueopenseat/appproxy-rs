@@ -42,29 +42,25 @@ function button(text, onClick) {
   return node;
 }
 
-function renderPublic(publicContent) {
-  show("public", publicContent.apps.length > 0 || publicContent.files.length > 0);
-  document.getElementById("title").textContent = publicContent.title || "Hub";
-  var apps = document.getElementById("public-apps");
-  apps.textContent = "";
-  publicContent.apps.forEach(function (app) {
+// What a visitor who is not signed in may open: the public applications.
+// Nobody who is signed in needs it, and the public files are served at
+// /public without being listed here.
+var publicContent = null;
+var signedIn = false;
+
+function renderPublic() {
+  var apps = publicContent ? publicContent.apps : [];
+  show("public", !signedIn && apps.length > 0);
+  var list = document.getElementById("public-apps");
+  list.textContent = "";
+  apps.forEach(function (app) {
     var card = element("div", null, "card");
     var heading = element("h3");
     heading.appendChild(link(app.display_name || app.id, app.url));
     card.appendChild(heading);
     card.appendChild(element("span", "public", "badge"));
-    apps.appendChild(card);
+    list.appendChild(card);
   });
-  var files = document.getElementById("public-files");
-  files.textContent = "";
-  if (publicContent.files.length > 0) {
-    files.appendChild(element("h3", "Files"));
-    publicContent.files.forEach(function (file) {
-      var line = element("p");
-      line.appendChild(link(file.name + (file.directory ? "/" : ""), file.url));
-      files.appendChild(line);
-    });
-  }
 }
 
 function renderApps(apps) {
@@ -133,10 +129,11 @@ function start(id) {
 
 function refresh() {
   return api("/me").then(function (answer) {
-    var signedIn = answer.status === 200;
+    signedIn = answer.status === 200;
     show("signin", !signedIn);
     show("signout", signedIn);
     document.getElementById("who").textContent = signedIn ? answer.value.name : "not signed in";
+    renderPublic();
     if (!signedIn) {
       show("apps", false);
       show("instances", false);
@@ -174,5 +171,9 @@ document.getElementById("view-back").addEventListener("click", function (event) 
   refresh();
 });
 
-api("/public").then(function (answer) { renderPublic(answer.value); });
+api("/public").then(function (answer) {
+  publicContent = answer.value;
+  document.getElementById("title").textContent = publicContent.title || "Hub";
+  renderPublic();
+});
 refresh();

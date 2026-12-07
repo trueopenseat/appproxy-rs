@@ -637,7 +637,9 @@ pub fn login(site: &str, message: Option<&str>, next: &str, public: &PublicConte
         "<button class=\"btn btn--primary\" type=\"submit\">Sign in</button>\n</form>\n</div>\n",
     );
 
-    let open = public.apps.is_empty() && public.files.is_empty();
+    // Only the applications a visitor may open are advertised here; the
+    // public files are served at /public and are not listed on this page.
+    let open = public.apps.is_empty();
     if open {
         body.push_str(&format!(
             "<div class=\"split__side\">\n<p class=\"wordmark\">{}</p>\n</div>\n",
@@ -652,15 +654,6 @@ pub fn login(site: &str, message: Option<&str>, next: &str, public: &PublicConte
                 "<li><a class=\"row-link\" href=\"/app/{}\"><span class=\"draw\">{}</span><span class=\"label\">application</span></a></li>\n",
                 escape(&app.id),
                 escape(app.display_name.as_deref().unwrap_or(&app.id))
-            ));
-        }
-        for entry in &public.files {
-            body.push_str(&format!(
-                "<li><a class=\"row-link\" href=\"{}\"><span class=\"draw mono\">{}{}</span><span class=\"label\">{}</span></a></li>\n",
-                escape(&file_url("/public/", entry)),
-                escape(&entry.name),
-                if entry.directory { "/" } else { "" },
-                if entry.directory { "folder" } else { "file" },
             ));
         }
         body.push_str("</ul>\n</div>\n");

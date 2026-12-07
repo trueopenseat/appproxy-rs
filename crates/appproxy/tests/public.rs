@@ -130,15 +130,40 @@ async fn the_sign_in_page_shows_what_is_public() {
     );
     assert!(answer.body.contains("Status board"), "{}", answer.body);
     assert!(answer.body.contains("/app/board"), "{}", answer.body);
-    assert!(answer.body.contains("handbook.txt"), "{}", answer.body);
-    assert!(
-        answer.body.contains("/public/handbook.txt"),
-        "{}",
-        answer.body
-    );
+    // The public files are served at /public and are not advertised here.
+    assert!(!answer.body.contains("handbook.txt"), "{}", answer.body);
     assert!(
         !answer.body.contains("private-board"),
         "an application that is not public is not shown: {}",
+        answer.body
+    );
+    server.stop();
+}
+
+#[tokio::test]
+async fn a_signed_in_browser_is_not_shown_what_is_public() {
+    let dir = directory("signed-in");
+    let (mut server, _state) = start(&config(&dir)).await;
+    let addr = server.addr;
+    let alice = sign_in(addr, "alice", "secret").await;
+
+    // The sign-in page sends a signed-in user on.
+    let answer = get(addr, "/login", &[("cookie", &alice)]).await;
+    assert_eq!(answer.status, 302, "{}", answer.body);
+
+    // A refused attempt from a browser that is signed in shows no public list.
+    let answer = send(
+        addr,
+        "POST",
+        "/login",
+        &[("cookie", &alice)],
+        Some("name=alice&password=wrong&next=%2F"),
+    )
+    .await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    assert!(
+        !answer.body.contains("Open without signing in"),
+        "{}",
         answer.body
     );
     server.stop();

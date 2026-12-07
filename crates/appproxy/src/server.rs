@@ -8,7 +8,7 @@ use crate::files;
 use crate::login::{Outcome, encode, parse_query, safe_next};
 use crate::pages;
 use crate::session;
-use crate::state::AppState;
+use crate::state::{AppState, PublicContent};
 use bytes::Bytes;
 use containerproxy::model::{Proxy, ProxyStatus};
 use containerproxy::proxy::{ProxyBody, forward};
@@ -569,21 +569,27 @@ async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Res
             },
         };
     }
+    // Who asks: a browser that already has a session is not shown what is
+    // open without signing in.
+    let already = state.auth.identify(&request).is_some();
     let body = match read_body(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
     match flow.submit(&body).await {
         Outcome::SignedIn(user, next) => signed_in(state, user, &next),
-        Outcome::Refused(message) => html(
-            StatusCode::UNAUTHORIZED,
-            pages::login(
-                state.config.title(),
-                Some(&message),
-                &next,
-                &state.public_content(),
-            ),
-        ),
+        Outcome::Refused(message) => {
+            let nothing = PublicContent::default();
+            let public = if already {
+                &nothing
+            } else {
+                &state.public_content()
+            };
+            html(
+                StatusCode::UNAUTHORIZED,
+                pages::login(state.config.title(), Some(&message), &next, public),
+            )
+        }
     }
 }
 

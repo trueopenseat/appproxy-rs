@@ -24,6 +24,7 @@ iframe { width: 100%; height: calc(100vh - 10rem); border: 1px solid var(--line)
 .hidden { display: none; }
 .error { color: #b3261e; }
 .muted { color: var(--muted); font-size: 0.9rem; }
+.intro { margin: 0 0 1.25rem; max-width: 62ch; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -33,6 +34,8 @@ iframe { width: 100%; height: calc(100vh - 10rem); border: 1px solid var(--line)
   <button id="signout" class="hidden">Sign out</button>
 </header>
 <main>
+  <p class="intro">appproxy serves containerised data applications to signed-in users: start one, open what is already running, pause or stop it.</p>
+
   <section id="signin" class="card hidden" style="max-width: 22rem">
     <h3>Sign in</h3>
     <p id="signin-error" class="error"></p>
@@ -46,7 +49,6 @@ iframe { width: 100%; height: calc(100vh - 10rem); border: 1px solid var(--line)
   <section id="public" class="hidden">
     <h2>Open without signing in</h2>
     <div class="grid" id="public-apps"></div>
-    <div class="card" id="public-files"></div>
   </section>
 
   <section id="apps" class="hidden">
