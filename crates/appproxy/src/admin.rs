@@ -83,7 +83,11 @@ pub fn page(state: &AppState, user: &User) -> Response<ProxyBody> {
     if !user.admin {
         return html(
             StatusCode::FORBIDDEN,
-            pages::error("Not allowed", "Only an administrator may see this page."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "Only an administrator may see this page.",
+            ),
         );
     }
     let instances = state.engine.list();
@@ -170,19 +174,31 @@ pub async fn stop_from_page(
     if !user.admin {
         return html(
             StatusCode::FORBIDDEN,
-            pages::error("Not allowed", "Only an administrator may stop an instance."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "Only an administrator may stop an instance.",
+            ),
         );
     }
     if request.method() != http::Method::POST {
         return html(
             StatusCode::METHOD_NOT_ALLOWED,
-            pages::error("Not allowed", "Stopping an instance is a POST."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "Stopping an instance is a POST.",
+            ),
         );
     }
     if state.engine.get(proxy_id).is_none() {
         return html(
             StatusCode::NOT_FOUND,
-            pages::error("No such instance", "This instance is already gone."),
+            pages::error(
+                state.config.title(),
+                "No such instance",
+                "This instance is already gone.",
+            ),
         );
     }
     match state
@@ -193,7 +209,7 @@ pub async fn stop_from_page(
         Ok(()) => redirect("/admin"),
         Err(error) => html(
             StatusCode::CONFLICT,
-            pages::error("Cannot stop", &error.to_string()),
+            pages::error(state.config.title(), "Cannot stop", &error.to_string()),
         ),
     }
 }
@@ -264,13 +280,21 @@ pub async fn stop_unknown_from_page(
     if !user.admin {
         return html(
             StatusCode::FORBIDDEN,
-            pages::error("Not allowed", "Only an administrator may stop a container."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "Only an administrator may stop a container.",
+            ),
         );
     }
     if request.method() != http::Method::POST {
         return html(
             StatusCode::METHOD_NOT_ALLOWED,
-            pages::error("Not allowed", "Stopping a container is a POST."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "Stopping a container is a POST.",
+            ),
         );
     }
     match state.engine.stop_unknown(id).await {
@@ -280,7 +304,7 @@ pub async fn stop_unknown_from_page(
         }
         Err(error) => html(
             StatusCode::CONFLICT,
-            pages::error("Cannot stop", &error.to_string()),
+            pages::error(state.config.title(), "Cannot stop", &error.to_string()),
         ),
     }
 }

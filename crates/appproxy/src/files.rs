@@ -105,13 +105,15 @@ fn resolve(root: &Path, rest: &[&str]) -> Option<PathBuf> {
 
 /// A file below the root, a listing of the directory the path names, or 404.
 ///
-/// The prefix is the path the root is served at, and is what a listing links
+/// The site is the name of this server, which a listing shows in its bar. The
+/// prefix is the path the root is served at, and is what a listing links
 /// to. The index names the file of a directory that is served when it is
 /// there; when it is set, a path that names nothing and has no extension is
 /// answered with the index of the root, which is what a frontend that routes
 /// in the browser needs. The last argument says whether a directory without
 /// that file is listed or refused.
 pub async fn serve(
+    site: &str,
     root: &Path,
     prefix: &str,
     rest: &[&str],
@@ -151,7 +153,7 @@ pub async fn serve(
         };
         return html(
             StatusCode::OK,
-            pages::directory(&canonical, &here, &entries),
+            pages::directory(site, &canonical, &here, &entries),
         );
     }
     file_answer(&canonical, metadata.len()).await

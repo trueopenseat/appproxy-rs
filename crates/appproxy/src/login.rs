@@ -27,7 +27,7 @@ pub trait LoginFlow: Send + Sync {
 
     /// The page that asks for a name and a password, when there is one. It
     /// also shows what a visitor may open without signing in.
-    fn page(&self, next: &str, public: &PublicContent) -> Option<String>;
+    fn page(&self, site: &str, next: &str, public: &PublicContent) -> Option<String>;
 
     /// Check what the sign-in form sent.
     fn submit<'a>(&'a self, form: &'a str) -> BoxFuture<'a, Outcome>;
@@ -56,8 +56,8 @@ impl LoginFlow for PasswordLogin {
         "password"
     }
 
-    fn page(&self, next: &str, public: &PublicContent) -> Option<String> {
-        Some(pages::login(None, next, public))
+    fn page(&self, site: &str, next: &str, public: &PublicContent) -> Option<String> {
+        Some(pages::login(site, None, next, public))
     }
 
     fn submit<'a>(&'a self, form: &'a str) -> BoxFuture<'a, Outcome> {

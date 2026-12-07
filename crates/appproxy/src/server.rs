@@ -180,6 +180,8 @@ async fn handle(
         ["login"] => return Ok(login(&state, request, &raw_query).await),
         ["login", "oidc"] => return Ok(begin_oidc(&state, &raw_query).await),
         ["login", "oidc", "callback"] => return Ok(callback_oidc(&state, &raw_query).await),
+        // The typefaces the pages carry are part of this server, not of a site.
+        ["fonts", name] if read => return Ok(font(name)),
         ["logout"] => return Ok(logout(&state, &request)),
         ["public", rest @ ..] if read => return Ok(public_files(&state, rest).await),
         ["ui", rest @ ..] if read => return Ok(frontend(&state, rest).await),
@@ -221,16 +223,42 @@ async fn handle(
         ["api", rest @ ..] => admin::api(&state, &user, rest, &request).await,
         _ => html(
             StatusCode::NOT_FOUND,
-            pages::error("Not found", "There is no such page."),
+            pages::error(state.config.title(), "Not found", "There is no such page."),
         ),
     };
     Ok(response)
 }
 
+/// One of the two typefaces the pages carry. They are embedded in the binary,
+/// so a page needs no other site to look as it is meant to.
+fn font(name: &str) -> Response<ProxyBody> {
+    let bytes: &[u8] = match name {
+        "familjen-grotesk.woff2" => include_bytes!("../assets/fonts/familjen-grotesk.woff2"),
+        "ibm-plex-mono.woff2" => include_bytes!("../assets/fonts/ibm-plex-mono.woff2"),
+        _ => return text(StatusCode::NOT_FOUND, "no such font\n"),
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(http::header::CONTENT_TYPE, "font/woff2")
+        .header(http::header::CACHE_CONTROL, "public, max-age=2592000")
+        .body(full(bytes.to_vec()))
+        .expect("a response")
+}
+
 /// The files of the public directory, which need no user.
 async fn public_files(state: &AppState, rest: &[&str]) -> Response<ProxyBody> {
     match &state.public_dir {
-        Some(root) => files::serve(root, "/public/", rest, Some("index.html"), true).await,
+        Some(root) => {
+            files::serve(
+                state.config.title(),
+                root,
+                "/public/",
+                rest,
+                Some("index.html"),
+                true,
+            )
+            .await
+        }
         None => text(StatusCode::NOT_FOUND, "this server has no public files\n"),
     }
 }
@@ -239,7 +267,17 @@ async fn public_files(state: &AppState, rest: &[&str]) -> Response<ProxyBody> {
 /// through the API.
 async fn frontend(state: &AppState, rest: &[&str]) -> Response<ProxyBody> {
     match &state.frontend {
-        Some(root) => files::serve(root, "/ui/", rest, Some("index.html"), false).await,
+        Some(root) => {
+            files::serve(
+                state.config.title(),
+                root,
+                "/ui/",
+                rest,
+                Some("index.html"),
+                false,
+            )
+            .await
+        }
         None => text(StatusCode::NOT_FOUND, "this server has no frontend\n"),
     }
 }
@@ -294,6 +332,7 @@ fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody
         return html(
             StatusCode::NOT_FOUND,
             pages::error(
+                state.config.title(),
                 "No such application",
                 "This server does not have that application.",
             ),
@@ -302,7 +341,11 @@ fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody
     if !state.may_use(user, spec_id) && !state.is_public(spec_id) {
         return html(
             StatusCode::FORBIDDEN,
-            pages::error("Not allowed", "You may not use this application."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "You may not use this application.",
+            ),
         );
     }
     // An instance that is already there: the user's own, or one of the
@@ -314,7 +357,7 @@ fn start_app(state: &AppState, user: &User, spec_id: &str) -> Response<ProxyBody
             Err(error) => {
                 return html(
                     StatusCode::CONFLICT,
-                    pages::error("Cannot start", &error.to_string()),
+                    pages::error(state.config.title(), "Cannot start", &error.to_string()),
                 );
             }
         },
@@ -327,6 +370,7 @@ fn wrapper(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody>
         return html(
             StatusCode::NOT_FOUND,
             pages::error(
+                state.config.title(),
                 "No such instance",
                 "This instance is not yours, or it is gone.",
             ),
@@ -340,7 +384,10 @@ fn wrapper(state: &AppState, user: &User, proxy_id: &str) -> Response<ProxyBody>
     // paused, and neither can one of a runtime that has no pause.
     let can_pause =
         !user.guest && proxy.shared.is_none() && state.engine.backend().capabilities().pause;
-    html(StatusCode::OK, pages::wrapper(proxy_id, &name, can_pause))
+    html(
+        StatusCode::OK,
+        pages::wrapper(state.config.title(), proxy_id, &name, can_pause),
+    )
 }
 
 async fn proxy_into(
@@ -428,13 +475,18 @@ async fn change_run_state(
     if request.method() != http::Method::POST {
         return html(
             StatusCode::METHOD_NOT_ALLOWED,
-            pages::error("Not allowed", "This is done with a POST."),
+            pages::error(
+                state.config.title(),
+                "Not allowed",
+                "This is done with a POST.",
+            ),
         );
     }
     if owned(state, user, proxy_id).is_none() {
         return html(
             StatusCode::NOT_FOUND,
             pages::error(
+                state.config.title(),
                 "No such instance",
                 "This instance is not yours, or it is gone.",
             ),
@@ -444,6 +496,7 @@ async fn change_run_state(
         return html(
             StatusCode::FORBIDDEN,
             pages::error(
+                state.config.title(),
                 "Not allowed",
                 "Sign in to pause this application or to start it again.",
             ),
@@ -459,6 +512,7 @@ async fn change_run_state(
         Err(error) => html(
             StatusCode::CONFLICT,
             pages::error(
+                state.config.title(),
                 if pause {
                     "Cannot pause"
                 } else {
@@ -503,14 +557,14 @@ async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Res
         if state.auth.identify(&request).is_some() {
             return redirect(&next);
         }
-        return match flow.page(&next, &state.public_content()) {
+        return match flow.page(state.config.title(), &next, &state.public_content()) {
             Some(page) => html(StatusCode::OK, page),
             None => match flow.begin(&next).await {
                 Ok(Some(url)) => redirect(&url),
                 Ok(None) => redirect(&next),
                 Err(message) => html(
                     StatusCode::BAD_GATEWAY,
-                    pages::error("Cannot sign in", &message),
+                    pages::error(state.config.title(), "Cannot sign in", &message),
                 ),
             },
         };
@@ -523,7 +577,12 @@ async fn login(state: &AppState, request: Request<Incoming>, query: &str) -> Res
         Outcome::SignedIn(user, next) => signed_in(state, user, &next),
         Outcome::Refused(message) => html(
             StatusCode::UNAUTHORIZED,
-            pages::login(Some(&message), &next, &state.public_content()),
+            pages::login(
+                state.config.title(),
+                Some(&message),
+                &next,
+                &state.public_content(),
+            ),
         ),
     }
 }
@@ -539,7 +598,7 @@ async fn begin_oidc(state: &AppState, query: &str) -> Response<ProxyBody> {
         Ok(None) => redirect(&next),
         Err(message) => html(
             StatusCode::BAD_GATEWAY,
-            pages::error("Cannot sign in", &message),
+            pages::error(state.config.title(), "Cannot sign in", &message),
         ),
     }
 }
@@ -553,7 +612,7 @@ async fn callback_oidc(state: &AppState, query: &str) -> Response<ProxyBody> {
         Outcome::SignedIn(user, next) => signed_in(state, user, &next),
         Outcome::Refused(message) => html(
             StatusCode::UNAUTHORIZED,
-            pages::error("Cannot sign in", &message),
+            pages::error(state.config.title(), "Cannot sign in", &message),
         ),
     }
 }

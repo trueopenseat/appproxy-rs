@@ -376,7 +376,7 @@ impl LoginFlow for OidcLogin {
         "oidc"
     }
 
-    fn page(&self, _next: &str, _public: &PublicContent) -> Option<String> {
+    fn page(&self, _site: &str, _next: &str, _public: &PublicContent) -> Option<String> {
         None
     }
 
