@@ -130,6 +130,9 @@ h3 { font-size: var(--t-h3); font-weight: 500; line-height: 1.3; letter-spacing:
 .label { font-size: var(--t-label); font-weight: 500; color: var(--p-muted); }
 .muted { color: var(--p-muted); }
 code { font-family: var(--font-mono); font-size: var(--t-small); }
+/* identifiers and file names speak in the second face of the pairing */
+.label.mono { font-family: var(--font-mono); font-size: var(--t-small); }
+.draw.mono { font-family: var(--font-mono); }
 
 /* the container every block stands in */
 .wrap { width: min(100% - 2 * var(--gut), var(--container)); margin-inline: auto; }
@@ -503,7 +506,7 @@ fn app_card(state: &AppState, spec: &ProxySpec, running: &[Proxy]) -> String {
     let name = spec.display_name.as_deref().unwrap_or(&spec.id);
     let mode = state.mode_name(&spec.id);
     let mut card = format!(
-        "<article class=\"card card--link\">\n<h2 class=\"card__title\"><a class=\"draw\" href=\"/app/{}\">{}</a></h2>\n<p class=\"label\">{}</p>\n<p class=\"chips\"><span class=\"chip\">{}</span>",
+        "<article class=\"card card--link\">\n<h2 class=\"card__title\"><a class=\"draw\" href=\"/app/{}\">{}</a></h2>\n<p class=\"label mono\">{}</p>\n<p class=\"chips\"><span class=\"chip\">{}</span>",
         escape(&spec.id),
         escape(name),
         escape(&spec.id),
@@ -653,7 +656,7 @@ pub fn login(site: &str, message: Option<&str>, next: &str, public: &PublicConte
         }
         for entry in &public.files {
             body.push_str(&format!(
-                "<li><a class=\"row-link\" href=\"{}\"><span class=\"draw\">{}{}</span><span class=\"label\">{}</span></a></li>\n",
+                "<li><a class=\"row-link\" href=\"{}\"><span class=\"draw mono\">{}{}</span><span class=\"label\">{}</span></a></li>\n",
                 escape(&file_url("/public/", entry)),
                 escape(&entry.name),
                 if entry.directory { "/" } else { "" },
@@ -709,7 +712,7 @@ pub fn directory(site: &str, path: &Path, prefix: &str, entries: &[Entry]) -> St
         body.push_str("<ul class=\"rows\">\n");
         for entry in entries {
             body.push_str(&format!(
-                "<li><a class=\"row-link\" href=\"{}\"><span class=\"draw\">{}{}</span><span class=\"label\">{}</span></a></li>\n",
+                "<li><a class=\"row-link\" href=\"{}\"><span class=\"draw mono\">{}{}</span><span class=\"label\">{}</span></a></li>\n",
                 escape(&file_url(prefix, entry)),
                 escape(&entry.name),
                 if entry.directory { "/" } else { "" },
