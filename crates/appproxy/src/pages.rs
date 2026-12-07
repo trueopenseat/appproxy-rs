@@ -374,7 +374,7 @@ body.is-app main > .wrap { flex: 1 1 auto; display: flex; flex-direction: column
 }
 /* the frame takes the focus into its own document, so it never matches :focus:
    the script marks it instead */
-#app.is-focused { border-color: var(--p-action); box-shadow: 0 0 0 3px rgba(31, 45, 230, .22); }
+#app.is-focused { border-color: var(--p-action); box-shadow: 0 0 0 2px var(--p-action); }
 
 /* the foot */
 .foot { flex: none; border-top: 1px solid var(--line); padding-block: var(--s-5); }
