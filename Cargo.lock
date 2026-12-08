@@ -210,7 +210,8 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 [[package]]
 name = "containerproxy"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#ed04947bada199e3975b1aa6b6f5833096987149"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3cbb2205e3b0e638ff7d7d1cb03f9a9569718e7f1f14f9e77574453800c11279"
 dependencies = [
  "bytes",
  "futures-util",
@@ -228,7 +229,8 @@ dependencies = [
 [[package]]
 name = "containerproxy-docker"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#ed04947bada199e3975b1aa6b6f5833096987149"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45b5c57ebe1c148a5153af71ccc9c26da3ef858597c18c0405c806f619e7952b"
 dependencies = [
  "bytes",
  "containerproxy",
@@ -245,7 +247,8 @@ dependencies = [
 [[package]]
 name = "containerproxy-kubernetes"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#ed04947bada199e3975b1aa6b6f5833096987149"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73b55d014587ff624b5453d20492025c46a6dc8c6f0dbb0b155d73fb526fb899"
 dependencies = [
  "bytes",
  "containerproxy",
@@ -264,7 +267,8 @@ dependencies = [
 [[package]]
 name = "containerproxy-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#ed04947bada199e3975b1aa6b6f5833096987149"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0234fb38cf2ea318d87ea99944453f0252e78f8262e7c94f148dff8afa643b02"
 dependencies = [
  "containerproxy",
  "rusqlite",
@@ -275,7 +279,8 @@ dependencies = [
 [[package]]
 name = "containerproxy-test"
 version = "0.1.0"
-source = "git+https://github.com/trueopenseat/containerproxy-rs?branch=main#ed04947bada199e3975b1aa6b6f5833096987149"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48deffd7d0d37962cb72fed6c5aab3021eebdac46228f6dd92d3182078d6f20c"
 dependencies = [
  "base64",
  "bytes",

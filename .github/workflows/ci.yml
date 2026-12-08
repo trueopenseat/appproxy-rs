@@ -41,3 +41,16 @@ jobs:
           shared-key: test
       - name: Test
         run: cargo test --workspace --locked
+
+  # The manifests depend on the published engine crates. This job repeats the
+  # tests against the latest engine development branch, so engine work that is
+  # not released yet is still checked here.
+  dev-engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-engine
+      - name: Test against the latest engine main
+        run: scripts/check-with-dev-engine.sh test --workspace
