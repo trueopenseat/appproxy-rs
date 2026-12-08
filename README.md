@@ -29,7 +29,8 @@ and the `access` and `access-groups` of an app decide who may use it.
 An administrator gets `/admin` and a JSON API under `/api/v1`: every application,
 every instance, the containers that serve several users, the last events, and
 stopping an instance. `/metrics` serves the engine's Prometheus text, to an
-administrator or, with `server.metrics-public`, to anybody. `docs/API.md`
+administrator or, with `server.metrics-public`, to anybody.
+`crates/appproxy/docs/API.md`
 describes the API, and the server answers with it at `/api/v1/docs`.
 
 A frontend of your own can be the front page: `server.frontend` names a
