@@ -171,7 +171,7 @@ const ENDPOINTS: &[Endpoint] = &[
     },
 ];
 
-const DOCS: &str = include_str!("../../docs/API.md");
+const DOCS: &str = include_str!("../docs/API.md");
 
 const UNAUTHORIZED: &str = "{\"error\":\"sign in first\"}";
 const FORBIDDEN: &str = "{\"error\":\"you may not do this\"}";
